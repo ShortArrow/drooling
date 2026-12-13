@@ -22,6 +22,21 @@ runner = "drool run"
 | `drool flash <ELF> [--no-run]` | Flash a device already in BOOTSEL |
 | `drool reboot [--app]` | Reset only: into BOOTSEL, or with `--app` back into the application |
 
+## More than one board
+
+With several candidate boards attached, `drool` lists them and stops
+instead of picking one. Name the board with `--serial <SERIAL>`,
+`--port <PORTS>` (the hub port chain, e.g. `10.4`) or `--bus <BUS>`, on
+any of the three commands:
+
+```toml
+runner = "drool run --port 10.4"
+```
+
+A board's serial number in BOOTSEL differs from the one its firmware
+reports, so `run` follows the board it rebooted by bus and port and
+flashes only the BOOTSEL device that appears there.
+
 ## What the firmware needs
 
 The reboot step finds the device by the Pico SDK reset interface (class

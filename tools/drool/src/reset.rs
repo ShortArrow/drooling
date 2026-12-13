@@ -19,50 +19,18 @@ const REQUEST_APP: u8 = 0x02;
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// Where the reset interface was found.
-pub struct ResetTarget {
-    pub vid: u16,
-    pub pid: u16,
-    pub interface: u8,
-    info: nusb::DeviceInfo,
-}
-
-impl ResetTarget {
-    pub fn describe(&self) -> String {
-        format!(
-            "{:04x}:{:04x} interface {}",
-            self.vid, self.pid, self.interface
-        )
-    }
-}
-
-/// Finds the first connected device exposing the drooling reset interface.
+/// The number of the reset interface on `info`, if it exposes one.
 ///
 /// Any VID/PID is accepted: the interface descriptor triple is the contract,
 /// not the vendor identity.
-pub fn find_reset_device() -> Result<Option<ResetTarget>> {
-    let devices = nusb::list_devices()
-        .wait()
-        .context("failed to enumerate USB devices")?;
-
-    for info in devices {
-        let matching = info.interfaces().find(|itf| {
+pub fn reset_interface(info: &nusb::DeviceInfo) -> Option<u8> {
+    info.interfaces()
+        .find(|itf| {
             itf.class() == RESET_CLASS
                 && itf.subclass() == RESET_SUBCLASS
                 && itf.protocol() == RESET_PROTOCOL
-        });
-
-        if let Some(itf) = matching {
-            return Ok(Some(ResetTarget {
-                vid: info.vendor_id(),
-                pid: info.product_id(),
-                interface: itf.interface_number(),
-                info,
-            }));
-        }
-    }
-
-    Ok(None)
+        })
+        .map(|itf| itf.interface_number())
 }
 
 /// Which way to reboot a running device.
@@ -93,31 +61,31 @@ impl RebootTarget {
 /// The interface must be claimed first: on Windows nusb routes an
 /// interface-recipient control transfer through the claimed interface, and
 /// requires the low byte of `index` to name that same interface.
-pub fn reboot(target: &ResetTarget, direction: RebootTarget) -> Result<()> {
-    let device = target
-        .info
+pub fn reboot(info: &nusb::DeviceInfo, interface: u8, direction: RebootTarget) -> Result<()> {
+    let name = format!(
+        "{:04x}:{:04x} interface {interface}",
+        info.vendor_id(),
+        info.product_id()
+    );
+
+    let device = info
         .open()
         .wait()
-        .with_context(|| format!("failed to open USB device {}", target.describe()))?;
+        .with_context(|| format!("failed to open USB device {name}"))?;
 
-    let interface = device
-        .claim_interface(target.interface)
+    let claimed = device
+        .claim_interface(interface)
         .wait()
-        .with_context(|| {
-            format!(
-                "failed to claim reset interface {} on {:04x}:{:04x}",
-                target.interface, target.vid, target.pid
-            )
-        })?;
+        .with_context(|| format!("failed to claim reset interface on {name}"))?;
 
-    interface
+    claimed
         .control_out(
             ControlOut {
                 control_type: ControlType::Class,
                 recipient: Recipient::Interface,
                 request: direction.request(),
                 value: 0,
-                index: u16::from(target.interface),
+                index: u16::from(interface),
                 data: &[],
             },
             CONTROL_TIMEOUT,
@@ -125,10 +93,9 @@ pub fn reboot(target: &ResetTarget, direction: RebootTarget) -> Result<()> {
         .wait()
         .with_context(|| {
             format!(
-                "reset request {:#04x} (reboot to {}) was rejected by {}",
+                "reset request {:#04x} (reboot to {}) was rejected by {name}",
                 direction.request(),
                 direction.describe(),
-                target.describe()
             )
         })?;
 
