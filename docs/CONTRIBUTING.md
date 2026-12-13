@@ -39,7 +39,7 @@ Design decisions are recorded in [adr/](adr/).
 ```console
 $ cargo test --lib --target x86_64-pc-windows-msvc    # host (Windows)
 $ cargo test --lib --target x86_64-unknown-linux-gnu  # host (Linux)
-$ cargo test -p drool                                 # host tool (8 tests)
+$ cargo test -p drool                                 # host tool (25 tests)
 ```
 
 Naming the host target explicitly keeps these tests host-only even if a
@@ -51,7 +51,9 @@ the Windows MS OS 2.0 validator rules (lengths, offsets, containment).
 The `drool` tests cover the pure ELF-to-write-plan module — pages
 synthesized by rounding segment starts down to 256-byte boundaries, gaps
 filled with `0xFF`, consecutive pages coalesced, overlapping segments
-rejected — plus one regression test pinning drool's need for a tokio
+rejected — the pure board selection — no board, one, several, a
+selection matching none or several, and finding a rebooted board by its
+USB port — plus one regression test pinning drool's need for a tokio
 runtime context.
 
 ### Hardware test manifest
@@ -68,6 +70,9 @@ works.
 | Running device, full cycle | `cargo rp2040` / `cargo rp2350` | Reset, BOOTSEL, write, verify, ending in "Rebooting into the application"; the device re-enumerates as the demo |
 | Device already in BOOTSEL | `drool run <ELF>` | Reset step skipped, flashes and restarts |
 | Reset only | `drool reboot --app` | Device re-enumerates without being reflashed |
+| Two boards, none named | `drool run <ELF>` | Both listed, neither rebooted nor flashed |
+| Two boards, one named | `drool run --port <PORTS> <ELF>` | Only the named board is rebooted and flashed |
+| Another board already in BOOTSEL | `drool run --port <PORTS> <ELF>` on the running board | The running board is flashed; the BOOTSEL board is left untouched |
 
 ## Bilingual documentation
 

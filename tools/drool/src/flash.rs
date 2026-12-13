@@ -7,7 +7,7 @@
 //! this: it uses `nusb`'s blocking `.wait()` API directly.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use picoboot::{Access, Connection, Picoboot};
@@ -30,51 +30,25 @@ fn runtime() -> Result<Runtime> {
         .context("failed to start the Tokio runtime driving the PICOBOOT transfers")
 }
 
-/// Whether a PICOBOOT device is currently attached.
-pub fn picoboot_device_present() -> Result<bool> {
-    let rt = runtime()?;
-    let devices = rt
-        .block_on(Picoboot::list_devices(None))
-        .context("failed to enumerate PICOBOOT devices")?;
-    Ok(!devices.is_empty())
-}
-
-/// Waits for a PICOBOOT device to appear, polling every `interval`.
-pub fn wait_for_picoboot(timeout: Duration, interval: Duration) -> Result<()> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if picoboot_device_present()? {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            bail!(
-                "no PICOBOOT device appeared within {:.0?} of the BOOTSEL reboot request",
-                timeout
-            );
-        }
-        std::thread::sleep(interval);
-    }
-}
-
-/// Reads `path`, plans the writes, and applies them to the attached BOOTSEL device.
-pub fn flash_elf(path: &Path, run_after: bool) -> Result<()> {
+/// Reads `path`, plans the writes, and applies them to the BOOTSEL device `info`.
+pub fn flash_elf(path: &Path, info: nusb::DeviceInfo, run_after: bool) -> Result<()> {
     let bytes =
         std::fs::read(path).with_context(|| format!("failed to read ELF file {}", path.display()))?;
     let plan = write_plan(&bytes)
         .with_context(|| format!("failed to build a flash plan for {}", path.display()))?;
 
     let rt = runtime()?;
-    rt.block_on(apply_plan(&plan, run_after))
+    rt.block_on(apply_plan(&plan, info, run_after))
 }
 
 /// Runs the whole PICOBOOT session on one connection.
 ///
 /// Erase, write, verify and reboot share a single [`Connection`], whose
 /// exclusive access and post-XIP state must persist across all of them.
-async fn apply_plan(plan: &WritePlan, run_after: bool) -> Result<()> {
-    let mut picoboot = Picoboot::from_first(None)
+async fn apply_plan(plan: &WritePlan, info: nusb::DeviceInfo, run_after: bool) -> Result<()> {
+    let mut picoboot = Picoboot::new(info)
         .await
-        .context("no RP2040/RP2350 device found in BOOTSEL mode")?;
+        .context("failed to open the device in BOOTSEL mode")?;
 
     let conn = picoboot
         .connect()

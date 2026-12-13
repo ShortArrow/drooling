@@ -26,6 +26,13 @@ Rust で完結させること。バッチファイルへの依存は Windows 以
 - **デバイス発見と reset は `nusb`。** reset interface は class triple
   (`FF/00/01`)で探し、VID/PID には依存しない — サードパーティ VID の
   ボードでもそのまま動く。送る class request は picotool と同じもの。
+- **対象のボードは推測しない。** 候補が複数あれば一覧を出して止まり、
+  `--serial`・`--port`・`--bus` での指定を求める。選択は USB に触れない
+  純粋な関数に分け、テストで固定する。`run` は再起動したボードをバスと
+  ポート列で追い、同じ位置に現れた BOOTSEL デバイスにだけ書き込む —
+  ブート ROM は自前のシリアル番号を報告するため、再起動をまたいで変わら
+  ない識別子は接続位置しかない。位置を OS が返さないボードは、`run` が
+  再起動の前に断る。
 - **BOOTSEL 側の書き込みは `picoboot` クレート**(PICOBOOT プロトコル)。
 - **`tokio` は `rt` feature のみ有効にする。** nusb の既定 tokio バックエンドは
   await を `spawn_blocking` 経由で解決するため、ランタイムコンテキストが
