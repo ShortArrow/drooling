@@ -158,10 +158,17 @@ fn cmd_run(elf: &Path, selector: &Selector) -> Result<()> {
          (vendor class 0xFF, subclass 0x00, protocol 0x01) nor a device in BOOTSEL mode",
     )?;
 
-    let bootsel = match board.candidate.mode {
+    let bootsel = into_bootsel(board)?;
+    flash::flash_elf(elf, bootsel.info, true)
+}
+
+/// Brings `board` into BOOTSEL mode, rebooting it if it runs an application,
+/// and returns it as it enumerates there.
+fn into_bootsel(board: Board) -> Result<Board> {
+    match board.candidate.mode {
         Mode::Bootsel => {
             println!("Device is already in BOOTSEL mode");
-            board
+            Ok(board)
         }
         Mode::Running => {
             let Some(origin) = board.candidate.location.clone() else {
@@ -174,9 +181,7 @@ fn cmd_run(elf: &Path, selector: &Selector) -> Result<()> {
             };
             reboot_running(&board, RebootTarget::Bootsel)?;
             println!("Waiting for the ROM to enumerate...");
-            device::wait_for_bootsel_at(&origin, BOOTSEL_TIMEOUT, BOOTSEL_POLL_INTERVAL)?
+            device::wait_for_bootsel_at(&origin, BOOTSEL_TIMEOUT, BOOTSEL_POLL_INTERVAL)
         }
-    };
-
-    flash::flash_elf(elf, bootsel.info, true)
+    }
 }
