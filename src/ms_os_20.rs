@@ -181,4 +181,18 @@ mod tests {
         assert_eq!(patched[FUNCTION_SUBSET_FIRST_INTERFACE_OFFSET], 2);
         assert_eq!(u16_at(&patched, 26), 20, "compatible ID wLength must stay intact");
     }
+
+    #[test]
+    fn update_interface_number_changes_no_other_byte() {
+        for interface_num in [0, 2, 255] {
+            let patched = update_interface_number(interface_num);
+            for (offset, byte) in patched.iter().enumerate() {
+                if offset == FUNCTION_SUBSET_FIRST_INTERFACE_OFFSET {
+                    assert_eq!(*byte, interface_num);
+                } else {
+                    assert_eq!(*byte, MS_OS_20_DESCRIPTOR_SET[offset], "byte {offset} changed");
+                }
+            }
+        }
+    }
 }

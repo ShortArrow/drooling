@@ -346,5 +346,82 @@ mod tests {
             "error should name the overlap, got: {message}"
         );
     }
+
+    #[test]
+    fn input_that_is_not_an_elf_is_rejected() {
+        let err = write_plan(b"not an ELF").expect_err("garbage must be rejected");
+
+        let message = format!("{err:#}");
+        assert!(
+            message.contains("not a 32-bit ELF"),
+            "error should say the input is not an ELF, got: {message}"
+        );
+    }
+
+    #[test]
+    fn an_elf_with_nothing_in_flash_is_rejected() {
+        let elf = elf_with_segments(&[(0x2000_0000, &[0x22; 100])]);
+
+        let err = write_plan(&elf).expect_err("there is nothing to flash");
+
+        let message = format!("{err:#}");
+        assert!(
+            message.contains("nothing to flash"),
+            "error should say nothing lies in flash, got: {message}"
+        );
+    }
+
+    #[test]
+    fn segment_with_no_file_content_is_dropped() {
+        let elf = elf_with_segments(&[
+            (0x1000_0000, &[]),
+            (0x1000_1000, &[0x33; 256]),
+        ]);
+
+        let plan = write_plan(&elf).expect("the segment with content survives");
+
+        assert_eq!(plan.erase, vec![(0x1000_1000, 4096)]);
+        assert_eq!(plan.write, vec![(0x1000_1000, vec![0x33; 256])]);
+    }
+
+    #[test]
+    fn pages_with_a_gap_between_them_stay_separate_chunks() {
+        let elf = elf_with_segments(&[
+            (0x1000_0000, &[0x01; 256]),
+            (0x1000_0200, &[0x02; 256]),
+        ]);
+
+        let plan = write_plan(&elf).expect("both segments lie in flash");
+
+        assert_eq!(
+            plan.erase,
+            vec![(0x1000_0000, 4096)],
+            "both pages share one sector"
+        );
+        assert_eq!(
+            plan.write,
+            vec![
+                (0x1000_0000, vec![0x01; 256]),
+                (0x1000_0200, vec![0x02; 256]),
+            ],
+            "the untouched page between them is not written"
+        );
+    }
+
+    #[test]
+    fn sectors_with_a_gap_between_them_stay_separate_erase_ranges() {
+        let elf = elf_with_segments(&[
+            (0x1000_0000, &[0x01; 256]),
+            (0x1000_2000, &[0x02; 256]),
+        ]);
+
+        let plan = write_plan(&elf).expect("both segments lie in flash");
+
+        assert_eq!(
+            plan.erase,
+            vec![(0x1000_0000, 4096), (0x1000_2000, 4096)],
+            "the untouched sector between them is not erased"
+        );
+    }
 }
 

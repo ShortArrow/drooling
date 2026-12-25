@@ -322,6 +322,59 @@ mod tests {
     }
 
     #[test]
+    fn a_board_at_an_unknown_location_never_matches_a_bus() {
+        let mut lost = board(Mode::Running, Some("A"), "1", &[2]);
+        lost.location = None;
+        let boards = [lost];
+        let by_bus = Selector {
+            bus: Some("1".to_owned()),
+            ..Selector::default()
+        };
+        assert_eq!(
+            select(&boards, &by_bus),
+            Err(SelectError::NoMatch(boards.to_vec()))
+        );
+    }
+
+    #[test]
+    fn a_board_at_an_unknown_location_is_listed_as_such() {
+        let mut lost = board(Mode::Running, Some("A"), "1", &[2]);
+        lost.location = None;
+        assert_eq!(
+            lost.to_string(),
+            "running  2e8a:000a  serial A  port unknown"
+        );
+    }
+
+    #[test]
+    fn each_refusal_says_why_no_board_was_chosen() {
+        let boards = [
+            board(Mode::Running, Some("A"), "1", &[2]),
+            board(Mode::Running, Some("A"), "1", &[3]),
+            board(Mode::Running, Some("B"), "1", &[4]),
+        ];
+
+        assert_eq!(
+            select(&[], &Selector::default()).unwrap_err().to_string(),
+            "no board is attached"
+        );
+
+        let no_match = select(&boards, &by_serial("Z")).unwrap_err().to_string();
+        let lines: Vec<&str> = no_match.lines().collect();
+        assert_eq!(
+            lines[0],
+            "no attached board matches the given selection; attached:"
+        );
+        assert_eq!(lines.len(), 5, "all three boards are listed");
+
+        let several = select(&boards, &by_serial("A")).unwrap_err().to_string();
+        let lines: Vec<&str> = several.lines().collect();
+        assert_eq!(lines[0], "the given selection matches several boards:");
+        assert_eq!(lines.len(), 4, "only the two matching boards are listed");
+        assert_eq!(lines[3], "choose one with --serial, --port or --bus");
+    }
+
+    #[test]
     fn the_refusal_lists_every_candidate_on_its_own_line() {
         let boards = [
             board(Mode::Running, Some("A"), "1", &[10, 4]),
@@ -341,6 +394,11 @@ mod tests {
     fn a_port_chain_is_dot_separated_port_numbers() {
         assert_eq!("10.4".parse(), Ok(PortChain(vec![10, 4])));
         assert_eq!("3".parse(), Ok(PortChain(vec![3])));
+    }
+
+    #[test]
+    fn a_port_number_fills_a_whole_byte() {
+        assert_eq!("0.255".parse(), Ok(PortChain(vec![0, 255])));
     }
 
     #[test]
