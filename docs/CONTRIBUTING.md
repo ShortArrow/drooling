@@ -2,8 +2,10 @@
 
 ## Development setup
 
-Requirements: Rust (stable), `flip-link`, `picotool` v2.x in PATH,
-and an RP2040 or RP2350 board.
+Requirements: Rust (stable), `flip-link`, and an RP2040 or RP2350 board.
+`picotool` v2.x in PATH is needed only for the `tools/flash.cmd`
+fallback and for the `picotool reboot -f -u` check in the hardware test
+manifest below.
 
 ```console
 $ cargo install flip-link

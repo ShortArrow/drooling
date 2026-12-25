@@ -43,8 +43,8 @@ What actually happens on the wire is in [PROTOCOL.md](PROTOCOL.md).
 
 ## Flashing with picotool instead
 
-Everything here works with picotool v2.x as well — the firmware speaks
-the Pico SDK protocol, so any picotool release can drive it. Point the
+Everything here works with picotool v2.x as well, because the firmware
+speaks the Pico SDK protocol. Point the
 `runner` in `.cargo/config.toml` at one of these instead of `drool run`:
 
 ```toml
