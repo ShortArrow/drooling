@@ -1,4 +1,4 @@
-//! Pico SDK compatible picotool reset interface for RP2040 Rust firmware.
+//! Pico SDK compatible picotool reset interface for RP2040 and RP2350 Rust firmware.
 //!
 //! Add [`PicotoolReset`] to a `usb-device` composite device and
 //! `picotool reboot -f -u` (and on Linux/macOS `picotool load -f`)

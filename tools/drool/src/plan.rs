@@ -11,8 +11,8 @@ use object::Endianness;
 
 /// Start of the memory-mapped flash window on RP2040/RP2350.
 pub const FLASH_START: u32 = 0x1000_0000;
-/// One past the end of the flash window. Addresses at or above this belong to
-/// RAM and are not flashed.
+/// One past the end of the flash window. Segments that start at or above this
+/// belong to RAM and are not flashed.
 pub const FLASH_END: u32 = 0x2000_0000;
 /// Erase granularity: the flash sector.
 pub const SECTOR_SIZE: u32 = 4096;

@@ -128,8 +128,9 @@ mod tests {
         u16::from_le_bytes([desc[offset], desc[offset + 1]])
     }
 
-    /// Windows の MS OS 2.0 バリデータと同じ規則でセット全体を走査する。
-    /// 各 subset 長は自身のヘッダを含み、子孫は親領域に収まらなければならない。
+    /// Walks the whole set by the rules of the Windows MS OS 2.0 validator:
+    /// each subset length includes its own header, and every descendant must
+    /// fit inside its parent.
     #[test]
     fn descriptor_set_lengths_are_consistent() {
         let desc = MS_OS_20_DESCRIPTOR_SET;
