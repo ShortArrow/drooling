@@ -30,8 +30,8 @@ target_os = "none"))` でゲートすればよい。
 - `ms_os_20` に Windows バリデータと同じ規則(各記述子長の整合、
   subset の包含、終端一致)を検査するユニットテストを置く。
 - 実行は `cargo test --lib --target <ホストトリプル>`
-  (`.cargo/config.toml` が既定ターゲットを thumbv6m にしているため
-  明示指定が必要)。CI でも実行する。
+  (既定ターゲットが `.cargo/config.toml` に戻されてもホスト専用に
+  保つため、ターゲットを明示する)。CI でも実行する。
 
 ## 検証の層構造
 
