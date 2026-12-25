@@ -6,8 +6,8 @@ Accepted (2026-07-25)
 
 ## Context
 
-他プロジェクトのファームウェアから USB クラスとして組み込んで使うため、
-依存を最小化したライブラリ境界が要る。ボードは Raspberry Pi Pico に
+他のプロジェクトのファームウェアに USB クラスとして組み込んで使うため、
+依存を最小限に抑えたライブラリ境界が必要である。ボードは Raspberry Pi Pico に
 限らない(検証機は Seeed XIAO RP2040 と Waveshare RP2040-ETH)。
 
 ## Decision
@@ -21,12 +21,13 @@ Accepted (2026-07-25)
 - **crates.io パッケージは `src/` + README + LICENSE のみ**
   (Cargo.toml の include リスト)。examples はホストでコンパイルできない
   (cortex-m-rt エントリポイントを持つ)ため、`cargo publish` の検証
-  ビルドを通すには同梱しない。使用例は README と docstring が担う。
+  ビルドを通すには同梱しない。使用例は README と docstring に記載する。
 - **利用側の必須 Builder 設定**(EN_US / Usb210 / EP0=64 / IAD)は crate
   レベル docstring に集約する。ライブラリ側では強制できないため、
   ドキュメンテーションで契約を示す。
 
 ## Consequences
 
-- 消費側は `drooling = { path = ... }` または crates.io 依存のみで使える
+- 利用側は `drooling = { path = ... }` または crates.io への依存を指定する
+  だけで使える
   (パスビルドで実証済み)。

@@ -23,8 +23,9 @@ RESET を押す)。2回目以降はボタン不要。
 ### ボードが2台以上あるとき
 
 候補のボードが複数つながっていると、`drool` はどれも選ばず、一覧を出して
-止まる。次のオプションでボードを指定する。`run`・`reboot`・`flash` の
-どれにも付けられ、付けたものすべてに一致する1台が選ばれる。
+止まる。次のオプションでボードを指定する。これらのオプションは
+`run`・`reboot`・`flash` のいずれにも指定できる。指定した条件をすべて
+満たす1台が選ばれる。
 
 | オプション | 一致させるもの |
 | ---------- | -------------- |
@@ -35,8 +36,8 @@ RESET を押す)。2回目以降はボタン不要。
 ブート ROM は自前のシリアル番号を報告するので、BOOTSEL 中のシリアル番号は
 ファームウェアが報告するものと異なる。ポートは変わらない。`run` は再起動
 したボードをバスとポートで追い、そこに現れた BOOTSEL デバイスにだけ
-書き込む。cargo runner では、cargo が末尾に付ける ELF パスの前に書く:
-`runner = "drool run --port 10.4"`。
+書き込む。cargo runner を使う場合は、cargo が末尾に追加する ELF パスの
+前に、ボードを指定するオプションを書く: `runner = "drool run --port 10.4"`。
 
 ワイヤ上で実際に何が起きるかは [PROTOCOL.jp.md](PROTOCOL.jp.md) にある。
 
@@ -79,12 +80,13 @@ echo picotool load failed after 10 attempts 1>&2
 exit /b 1
 ```
 
-このバッチが存在するのは、picotool が RP2040 + Windows でワンショットの
-forced command(`picotool load -f`)を拒否し、`picotool reboot -f -u` →
-`picotool load` の2段階を要求するため。スクリプトはこの2つを順に実行し、ROM が
-列挙されるまで load をリトライする。これはプラットフォームの制約ではなく
-picotool の方針であり、`drool` は Windows の RP2040 でも1コマンドで
-書き込む。
+Windows で RP2040 に書き込む場合、picotool は `picotool load -f` による
+一括実行を受け付けず、`picotool reboot -f -u` と `picotool load` の2段階の
+操作を要求する。このため、同梱のバッチでは両コマンドを順に実行し、ROM が
+列挙されるまで `load` を再試行する。
+
+2段階の操作が必要なのは picotool の方針によるもので、プラットフォーム上の
+制約ではない。`drool` なら、Windows でも RP2040 に1コマンドで書き込める。
 
 cargo runner を使わず手で叩く場合も同じ2段階:
 

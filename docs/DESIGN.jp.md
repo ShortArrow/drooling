@@ -7,7 +7,8 @@ C の世界で Pico SDK が提供しているものとの対応は
 
 ## 動作原理
 
-デモは USB 複合デバイス(VID:PID `2e8a:000a`)として列挙される:
+デモは USB 複合デバイス(VID:PID は RP2040 が `2e8a:000a`、RP2350 が
+`2e8a:0009`)として列挙される:
 
 | Interface | Class | 役割 |
 |-----------|-------|------|
@@ -17,8 +18,7 @@ C の世界で Pico SDK が提供しているものとの対応は
 `picotool` も `drool` も、vendor interface へ reset 要求を送る。
 ファームウェアはこの要求を受けて boot ROM へ制御を渡し
 (`src/picotool_reset.rs`)、デバイスは一度バスから消えて BOOTSEL デバイス
-として戻ってくる。以降ホストの相手は ROM で、消去・書き込み・検証は
-そちらに対して行う。
+として戻ってくる。以降、ホストは ROM と通信し、消去・書き込み・検証を行う。
 ファームウェアは RP2040 と RP2350 それぞれの ROM の入口を使うため、
 1つの interface で両チップをカバーできる。
 
@@ -31,12 +31,12 @@ WinUSB をバインドするようにすること、それだけ。
 
 ## poll 要件
 
-接続中は `usb_dev.poll(...)` を最低 10ms ごとに呼ぶ必要がある。
+接続中は `usb_dev.poll(...)` を 10ms に少なくとも1回呼ぶ必要がある。
 メインループを軽く保つか、USB 割り込みから poll すること。
 
 ## VID/PID
 
 例の `0x2e8a:0x000a` は Raspberry Pi のもの。個人のボードでは問題ないが、
-製品では自前の VID を使うこと。それで壊れるものはない — picotool も
-`drool` も、サードパーティ VID でも class triple で reset interface を
-発見する。
+製品では自前の VID を使うこと。自前の VID を使っても動作に支障はない。
+picotool と `drool` はどちらも、サードパーティの VID を使ったデバイスでも
+class triple によって reset interface を発見できる。

@@ -41,7 +41,7 @@ Design decisions are recorded in [adr/](adr/).
 ```console
 $ cargo test --lib --target x86_64-pc-windows-msvc    # host (Windows)
 $ cargo test --lib --target x86_64-unknown-linux-gnu  # host (Linux)
-$ cargo test -p drool                                 # host tool (25 tests)
+$ cargo test -p drool                                 # host tool (34 tests)
 ```
 
 Naming the host target explicitly keeps these tests host-only even if a
@@ -78,9 +78,10 @@ works.
 
 ## Bilingual documentation
 
-`X.md` / `X.jp.md` pairs (README, ROADMAP) must change together — CI
-enforces this. ADRs are Japanese-canonical; English editions are optional
-and indexed in `adr/README.md`.
+Every `X.md` / `X.jp.md` pair must change together, and so must
+`README.md` and `docs/README.jp.md` — CI enforces this. ADRs are
+Japanese-canonical; English editions are optional and indexed in
+`adr/README.md`.
 
 ## Release
 

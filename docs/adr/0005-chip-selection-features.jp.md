@@ -12,9 +12,10 @@ ROM の `reboot` API(`rp235x_hal::reboot`)を使う。プロトコル層
 (`protocol`、`ms_os_20`)と UsbClass の記述子処理はチップ非依存。
 単一クレートで両チップに対応したい。
 
-制約: `rp235x-pac` 0.2 は `target_arch = "arm"` 全体で cortex-m 用
-ソースを選択するのに、cortex-m 系依存の宣言は thumbv8m ターゲット限定の
-ため、thumbv6m(RP2040)ビルドに混入するとコンパイル不能になる。
+制約: `rp235x-pac` 0.2 は `target_arch = "arm"` のすべてのターゲットで
+cortex-m 用ソースを選択する。一方、cortex-m 系の依存を宣言しているのは
+thumbv8m ターゲットに限られる。このため、thumbv6m(RP2040)のビルドに
+`rp235x-pac` 0.2 が含まれると、コンパイルできなくなる。
 
 ## Decision
 
@@ -23,8 +24,8 @@ ROM の `reboot` API(`rp235x_hal::reboot`)を使う。プロトコル層
   `default = []` で常に明示選択とする。理由: 両チップの対称性、
   `default-features = false` という間接的な指定の廃止、クレートが
   チップを推測しないこと。チップ未指定の `compile_error!` は arm/none
-  ターゲット限定にして、ホスト(テスト・docs.rs・publish 検証)は
-  チップなしでビルド可能に保つ。
+  ターゲット限定にして、ホスト(テスト・docs.rs・publish 検証)では
+  チップを指定しなくてもビルドできるようにする。
 - **チップ差は `picotool_reset.rs` の私有関数2つ
   (`enter_bootsel` / `reboot_to_application`)の cfg 分岐に閉じ込める。**
   RP2350 の `disable_interface_mask` は bit0 = MSD 無効、bit1 = picoboot
@@ -36,8 +37,9 @@ ROM の `reboot` API(`rp235x_hal::reboot`)を使う。プロトコル層
   (`target_abi = "eabi"` / `"eabihf"`)で行う — cargo はドットを含む
   トリプル名の `[target.'thumbv8m.main-none-eabihf']` セクションを
   無視するため(1.97.1 で実証)。
-- **rp235x 系の例依存はターゲットスコープの dev-dependencies に置く**
-  (上記 rp235x-pac 制約を thumbv6m ビルドから隔離する)。
+- **rp235x 系の例が依存するクレートは、ターゲット別の dev-dependencies に
+  置く**(前述の `rp235x-pac` の制約が thumbv6m のビルドに影響しないように
+  するため)。
 
 ## Consequences
 
@@ -48,7 +50,8 @@ ROM の `reboot` API(`rp235x_hal::reboot`)を使う。プロトコル層
   `--features rp2040` / `--features rp2350` だけで足りる。
 - RP2350 は Windows でも単発 `picotool load -f` が使える(2段階の
   `tools/flash.cmd` が必須なのは RP2040 + Windows のみ)。
-- 既存の `drooling = "0.1"`(チップ未指定)はファームターゲットで
-  `compile_error!` になるため、0.2.0 の Breaking として出荷する。
+- 既存の `drooling = "0.1"`(チップ未指定)では、ファームウェア向けの
+  ビルド時に `compile_error!` が発生する。このため、今回の変更は破壊的変更
+  としてバージョン 0.2.0 でリリースする。
   ホストビルド(テスト・docs.rs・`cargo publish` の検証ビルド)は
-  チップなしのまま通る。
+  チップを指定しなくても通る。

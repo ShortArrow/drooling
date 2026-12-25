@@ -7,7 +7,8 @@ How this maps onto what the Pico SDK provides in the C world is in
 
 ## How it works
 
-The demo enumerates as a composite USB device (VID:PID `2e8a:000a`):
+The demo enumerates as a composite USB device (VID:PID `2e8a:000a` on
+RP2040, `2e8a:0009` on RP2350):
 
 | Interface | Class | Purpose |
 |-----------|-------|---------|
@@ -17,8 +18,8 @@ The demo enumerates as a composite USB device (VID:PID `2e8a:000a`):
 Both `picotool` and `drool` send a reset request to the vendor
 interface. The firmware hands control to the boot ROM
 (`src/picotool_reset.rs`); the device drops off the bus, comes back as a
-BOOTSEL device, and from then on the host's counterpart is the ROM,
-which handles erase, write and verify. The firmware uses the RP2040 and RP2350 ROM entry points
+BOOTSEL device. From then on the host talks to the ROM to erase, write
+and verify. The firmware uses the RP2040 and RP2350 ROM entry points
 respectively, so one interface covers both chips.
 
 The device also carries Microsoft OS 2.0 descriptors (`src/ms_os_20.rs`),

@@ -13,7 +13,7 @@ Windows では vendor interface に WinUSB が自動バインドされる必要�
 
 候補は3つあった:
 
-1. 既存クレート `usbd-picotool-reset` — interface 記述子は正しいが
+1. 既存クレート `usbd-picotool-reset` — interface ディスクリプタは正しいが
    MS OS 2.0 ディスクリプタを実装しておらず(v0.3.0、2024-05 以降更新なし)、
    Windows ではデバイスが列挙されない。
 2. Pico SDK (TinyUSB) の C 実装を FFI で呼ぶ — 動作するが、CMake での
@@ -24,7 +24,7 @@ Windows では vendor interface に WinUSB が自動バインドされる必要�
 ## Decision
 
 候補3を採用する。`picotool_reset::PicotoolReset`(UsbClass)が
-interface 記述子・BOS platform capability・MS OS 2.0 descriptor set・
+interface ディスクリプタ・BOS platform capability・MS OS 2.0 descriptor set・
 reset 要求処理(boot ROM `reset_to_usb_boot`)をすべて持つ。
 
 Windows で列挙に必要な条件は利用側の `UsbDeviceBuilder` 設定に及ぶ
@@ -37,5 +37,5 @@ docs/CONCLUSION.md にある。
 - C ツールチェーン不要で、依存は usb-device / rp2040-hal / cortex-m のみ。
 - ディスクリプタのバイト列は手書きになるため、構造検証は ADR 0003 の
   ホストテストで担保する。
-- usb-device の仕様(言語 ID 完全一致など)に列挙成否が依存するため、
-  利用側必須設定を crate docstring に集約して明示する。
+- 列挙の成否は usb-device の仕様(言語 ID の完全一致など)に依存するため、
+  利用側で必須となる設定を crate docstring にまとめて明示する。

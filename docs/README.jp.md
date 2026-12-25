@@ -10,7 +10,7 @@ RP2040 と RP2350 の Rust ファームウェアを、picotool の vendor reset 
 `PicotoolReset` クラスを USB 複合デバイスに追加すると、
 `picotool reboot -f -u` で実行中ファームを BOOTSEL モードへ再起動できる
 (BOOTSEL ボタン不要)。BOS / Microsoft OS 2.0 ディスクリプタを同梱しているので、Windows では
-WinUSB が自動で当たる。Zadig も手動のドライバ導入も要らない。
+WinUSB が自動的にバインドされる。Zadig も手動のドライバ導入も要らない。
 
 名前の由来: USB Type-C の口は、よだれを垂らしそうなスライムの口に見える。
 その口から漏れ出てくるのは操作 — ボタンを押さなくても再起動・書き込みが
@@ -56,7 +56,7 @@ loop {
 ```
 
 上記でマークした4つの Builder 設定は Windows では必須(どれが欠けても
-列挙失敗、もしくは WinUSB が付かない)。`usb-device` の必須 feature
+列挙に失敗するか、WinUSB がバインドされない)。`usb-device` の必須 feature
 `control-buffer-256` は、このクレートへの依存で自動的に有効になる。
 
 ボタンレス `cargo run` にするには、書き込みツールを導入して `runner` を
@@ -71,7 +71,7 @@ cargo install drool
 runner = "drool run"
 ```
 
-本リポジトリ自身は同梱コピーを `cargo run -q -p drool -- run` で使っている。
+本リポジトリでは、同梱の `drool` を `cargo run -q -p drool -- run` で実行している。
 
 picotool を使う場合の選択肢とプラットフォーム別の注意は
 [FLASHING.jp.md](FLASHING.jp.md) にある。
@@ -99,9 +99,9 @@ cd drooling
 ディレクトリの中でだけ使える。
 
 `examples/demo_rp2040.rs` は完全な複合デバイス(CDC シリアル + reset interface +
-LED 点滅)。Seeed XIAO RP2040(LED は GPIO25、アクティブ Low)と
-Waveshare RP2040-ETH(ユーザー LED なし、USB と再書き込み動作を検証)で
-検証済み。
+LED 点滅)。Seeed XIAO RP2040(LED は GPIO25、アクティブ Low)で検証済み。
+ユーザー LED のない Waveshare RP2040-ETH では、USB の動作と再書き込みを
+検証した。
 
 初回のみ BOOTSEL ボタンが必要: BOOT を押しながら RESET を押して
 BOOTSEL モードにしてから:
@@ -114,7 +114,7 @@ cargo rp2040
 
 `examples/demo_rp2350.rs` は同じ複合デバイスの RP2350 版。
 Waveshare RP2350-GEEK(RP2350A、W25Q128JV 16MB フラッシュ、ユーザー LED
-なし、USB と再書き込み動作を検証)で検証済み。ビルドと書き込み:
+なし)では、USB の動作と再書き込みを検証した。ビルドと書き込み:
 
 ```sh
 cargo rp2350
@@ -122,10 +122,10 @@ cargo rp2350
 
 VID:PID `2e8a:0009`(「Pico 2」)として列挙され、CDC シリアル + reset
 interface の構成は同じ。Windows は同じ MS OS 2.0 ディスクリプタにより
-WinUSB を自動バインドする。
+WinUSB を自動的にバインドする。
 
-書き込みの実際の仕組み、`drool` の他のサブコマンド、picotool を使う場合は
-[FLASHING.jp.md](FLASHING.jp.md) にある。USB interface の構成・reset
+書き込みの仕組み、`drool` の他のサブコマンド、picotool を使う場合の手順に
+ついては、[FLASHING.jp.md](FLASHING.jp.md) を参照。USB interface の構成・reset
 要求・ディスクリプタ設計は [DESIGN.jp.md](DESIGN.jp.md) にある。
 
 ## ファイル構成
