@@ -43,8 +43,7 @@ RESET を押す)。2回目以降はボタン不要。
 ## picotool で書き込む場合
 
 ファームウェアが実装しているのは Pico SDK と同じプロトコルなので、
-picotool v2.x でもそのまま書き込める。ファームウェアが Pico SDK の
-プロトコルを話すためである。
+picotool v2.x でもそのまま書き込める。
 `.cargo/config.toml` の `runner` を `drool run` の代わりに次のいずれかに
 向ければよい:
 
