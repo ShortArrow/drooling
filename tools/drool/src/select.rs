@@ -303,9 +303,173 @@ pub fn find_at(origin: &Location, bootsel: &[Candidate]) -> Option<usize> {
         .position(|candidate| candidate.location.as_ref() == Some(origin))
 }
 
+/// A running board that could not be recognised once it reappears in BOOTSEL
+/// mode: nothing says where it is plugged in, and it is not the only candidate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownOrigin(pub Candidate);
+
+impl fmt::Display for UnknownOrigin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the operating system did not report which USB port {} is on, so it \
+             cannot be told apart from other boards after the reboot; put it in \
+             BOOTSEL mode and use `drool flash`",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for UnknownOrigin {}
+
+/// How `run` recognises the board it rebooted once it is in BOOTSEL mode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Follow {
+    /// It is the BOOTSEL board that appears at this location.
+    At(Location),
+    /// It is the only BOOTSEL board that appears: no other candidate was
+    /// attached when it was rebooted.
+    OnlyArrival,
+}
+
+/// Decides how to recognise `running` after its reboot, given how many
+/// candidates were `attached` in all when it was chosen.
+///
+/// A board at an unknown location cannot be followed. Alone, it is taken
+/// to be whatever single BOOTSEL board appears next; among others it is
+/// refused.
+pub fn follow(running: &Candidate, attached: usize) -> Result<Follow, UnknownOrigin> {
+    match &running.location {
+        Some(origin) => Ok(Follow::At(origin.clone())),
+        None if attached == 1 => Ok(Follow::OnlyArrival),
+        None => Err(UnknownOrigin(running.clone())),
+    }
+}
+
+/// Several BOOTSEL boards appeared where exactly one was expected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeveralArrivals(pub Vec<Candidate>);
+
+impl fmt::Display for SeveralArrivals {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "several boards are in BOOTSEL mode after the reboot, and the operating \
+             system did not report which USB port the rebooted one is on; nothing \
+             was written:"
+        )?;
+        for candidate in &self.0 {
+            write!(f, "\n  {candidate}")?;
+        }
+        write!(
+            f,
+            "\nunplug the others and run again, or choose one with `drool flash --serial`"
+        )
+    }
+}
+
+impl std::error::Error for SeveralArrivals {}
+
+/// Finds the board rebooted under [`Follow::OnlyArrival`] among the BOOTSEL
+/// boards.
+///
+/// Returns `None` until a BOOTSEL board shows up, and refuses as soon as
+/// more than one is there.
+pub fn only_arrival(bootsel: &[Candidate]) -> Result<Option<usize>, SeveralArrivals> {
+    match bootsel {
+        [] => Ok(None),
+        [_] => Ok(Some(0)),
+        several => Err(SeveralArrivals(several.to_vec())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at_an_unknown_port(candidate: Candidate) -> Candidate {
+        Candidate {
+            location: None,
+            ..candidate
+        }
+    }
+
+    #[test]
+    fn a_running_board_at_a_known_port_is_followed_to_that_port() {
+        let running = board(Mode::Running, Some("A"), "1", &[10, 4]);
+        let origin = running.location.clone().unwrap();
+        assert_eq!(follow(&running, 1), Ok(Follow::At(origin.clone())));
+        assert_eq!(follow(&running, 3), Ok(Follow::At(origin)));
+    }
+
+    #[test]
+    fn a_lone_running_board_at_an_unknown_port_is_the_only_arrival() {
+        let running = at_an_unknown_port(board(Mode::Running, Some("A"), "1", &[2]));
+        assert_eq!(follow(&running, 1), Ok(Follow::OnlyArrival));
+    }
+
+    #[test]
+    fn a_running_board_at_an_unknown_port_among_others_is_refused() {
+        let running = at_an_unknown_port(board(Mode::Running, Some("A"), "1", &[2]));
+        assert_eq!(follow(&running, 2), Err(UnknownOrigin(running.clone())));
+    }
+
+    #[test]
+    fn the_only_arrival_is_awaited_while_no_bootsel_board_is_there() {
+        assert_eq!(only_arrival(&[]), Ok(None));
+    }
+
+    #[test]
+    fn the_only_arrival_is_the_single_bootsel_board_even_at_an_unknown_port() {
+        let arrived = at_an_unknown_port(board(Mode::Bootsel, None, "1", &[2]));
+        assert_eq!(only_arrival(&[arrived]), Ok(Some(0)));
+    }
+
+    #[test]
+    fn two_bootsel_boards_are_never_taken_for_the_only_arrival() {
+        let arrived = [
+            at_an_unknown_port(board(Mode::Bootsel, None, "1", &[2])),
+            board(Mode::Bootsel, Some("B"), "1", &[3]),
+        ];
+        assert_eq!(
+            only_arrival(&arrived),
+            Err(SeveralArrivals(arrived.to_vec()))
+        );
+    }
+
+    #[test]
+    fn the_refusal_of_several_arrivals_lists_them_and_says_nothing_was_written() {
+        let arrived = vec![
+            board(Mode::Bootsel, Some("A"), "1", &[2]),
+            board(Mode::Bootsel, Some("B"), "1", &[3]),
+        ];
+        let message = SeveralArrivals(arrived.clone()).to_string();
+        let lines: Vec<&str> = message.lines().collect();
+        assert!(lines[0].ends_with("nothing was written:"), "{message}");
+        assert_eq!(lines[1], format!("  {}", arrived[0]));
+        assert_eq!(lines[2], format!("  {}", arrived[1]));
+        assert_eq!(
+            lines[3],
+            "unplug the others and run again, or choose one with `drool flash --serial`"
+        );
+    }
+
+    #[test]
+    fn the_refusal_at_an_unknown_port_says_how_to_flash_anyway() {
+        let running = Candidate {
+            location: None,
+            ..board(Mode::Running, Some("A"), "1", &[2])
+        };
+        let message = UnknownOrigin(running).to_string();
+        assert!(
+            message.contains("did not report which USB port"),
+            "{message}"
+        );
+        assert!(
+            message.ends_with("put it in BOOTSEL mode and use `drool flash`"),
+            "{message}"
+        );
+    }
 
     fn board(mode: Mode, serial: Option<&str>, bus: &str, ports: &[u8]) -> Candidate {
         Candidate {
