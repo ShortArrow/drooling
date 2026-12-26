@@ -106,18 +106,16 @@ impl Selector {
             .serial
             .as_ref()
             .is_none_or(|wanted| candidate.serial.as_ref() == Some(wanted));
-        let bus_ok = self.bus.as_ref().is_none_or(|wanted| {
-            candidate
-                .location
-                .as_ref()
-                .is_some_and(|location| &location.bus == wanted)
-        });
-        let ports_ok = self.ports.as_ref().is_none_or(|wanted| {
-            candidate
-                .location
-                .as_ref()
-                .is_some_and(|location| &location.ports == wanted)
-        });
+        // A board at an unknown location matches no given bus or port chain.
+        let location = candidate.location.as_ref();
+        let bus_ok = self
+            .bus
+            .as_ref()
+            .is_none_or(|wanted| location.is_some_and(|location| &location.bus == wanted));
+        let ports_ok = self
+            .ports
+            .as_ref()
+            .is_none_or(|wanted| location.is_some_and(|location| &location.ports == wanted));
         serial_ok && bus_ok && ports_ok
     }
 }
