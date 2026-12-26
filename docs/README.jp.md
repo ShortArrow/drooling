@@ -8,7 +8,7 @@ RP2040 と RP2350 の Rust ファームウェアを、picotool の vendor reset 
 ボタン操作なしに書き込むためのクレート。純 Rust・Pico SDK 互換・Windows 対応。
 
 `PicotoolReset` クラスを USB 複合デバイスに追加すると、
-`picotool reboot -f -u` で実行中ファームを BOOTSEL モードへ再起動できる
+`picotool reboot -f -u` を使えば、ファームウェアの実行中でもボードを BOOTSEL モードで再起動できる
 (BOOTSEL ボタン不要)。BOS / Microsoft OS 2.0 ディスクリプタを同梱しているので、Windows では
 WinUSB が自動的にバインドされる。Zadig も手動のドライバ導入も要らない。
 
@@ -59,8 +59,8 @@ loop {
 列挙に失敗するか、WinUSB がバインドされない)。`usb-device` の必須 feature
 `control-buffer-256` は、このクレートへの依存で自動的に有効になる。
 
-ボタンレス `cargo run` にするには、書き込みツールを導入して `runner` を
-向けるだけ:
+ボタンを押さずに `cargo run` で書き込むには、書き込みツールを導入し、
+次のように `runner` を設定する。
 
 ```sh
 cargo install drool
@@ -98,13 +98,13 @@ cd drooling
 `.cargo/config.toml` に書いてあるエイリアスなので、clone した
 ディレクトリの中でだけ使える。
 
-`examples/demo_rp2040.rs` は完全な複合デバイス(CDC シリアル + reset interface +
-LED 点滅)。Seeed XIAO RP2040(LED は GPIO25、アクティブ Low)で検証済み。
+`examples/demo_rp2040.rs` は、CDC シリアルと reset interface を備え、
+LED を点滅させる複合デバイスの実装例。Seeed XIAO RP2040(LED は GPIO25、アクティブ Low)で検証済み。
 ユーザー LED のない Waveshare RP2040-ETH では、USB の動作と再書き込みを
 検証した。
 
-初回のみ BOOTSEL ボタンが必要: BOOT を押しながら RESET を押して
-BOOTSEL モードにしてから:
+初回のみ BOOTSEL ボタンの操作が必要。BOOT を押しながら RESET を押して
+BOOTSEL モードにし、次のコマンドを実行する。
 
 ```sh
 cargo rp2040

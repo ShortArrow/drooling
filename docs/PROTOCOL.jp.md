@@ -67,8 +67,7 @@ RP2350 ではファームウェアが代わりに boot ROM の reboot API を呼
 PICOBOOT を無効化する。GPIO アクティビティピンの指定は受け取るが、RP2350 の
 ROM API に対応するパラメータがないため、その指定は無視する。
 
-これは `picotool reboot -f -u` が送るのと同じ要求で、`drool` は同じものを
-`nusb` 経由で送る。
+`drool` は、`picotool reboot -f -u` と同じ要求を `nusb` 経由で送る。
 
 ## Windows のドライババインド
 
@@ -86,15 +85,15 @@ sequenceDiagram
 ```
 
 そもそも Windows に BOS ディスクリプタを要求させるのが `bcdUSB` の
-`0x0210`。BOS には MS OS 2.0 platform capability ディスクリプタが入って
-いて、174 バイトのディスクリプタセットの存在と、それを取得するための
-vendor request コードを告知する。Windows はその vendor request を
+`0x0210`。BOS に含まれる MS OS 2.0 platform capability ディスクリプタは、
+174 バイトのディスクリプタセットがあることと、その取得に使う
+vendor request コードを Windows に通知する。Windows はその vendor request を
 `wIndex` 7 で送ってセットを取得する。
 
 ディスクリプタセットは `WINUSB` compatible ID と picotool の device
 interface GUID `{bc7398c1-73cd-4cb7-98b8-913a8fca7bf6}` を含む。この2つが揃うと、
-Windows は Zadig も手動のドライバ導入もなしに vendor interface へ WinUSB
-を当てる。デバイス側の実装は `src/ms_os_20.rs`、取得要求への
+Windows は vendor interface に WinUSB を自動的にバインドする。Zadig も
+手動のドライバ導入も要らない。デバイス側の実装は `src/ms_os_20.rs`、取得要求への
 応答は `src/picotool_reset.rs`。
 
 ## BOOTSEL フェーズ
@@ -109,7 +108,7 @@ picotool は、同じ interface を駆動し、どちらも次の操作を行う
 - アプリケーションへ再起動する。
 
 `drool` の検証は全体比較ではなくスポットチェック: 最初に書き込んだ領域の
-先頭 256 バイトのページを読み戻し、送ったものと比較する。この検証に必要な
+先頭の1ページ(256 バイト)を読み戻し、送信したデータと比較する。この検証に必要な
 転送は1回だけである。書き込みに対して ACK を返したにもかかわらず、実際には
 コミットしていないデバイスを検出できる。これにより、イメージの書き込みが
 不完全だったことに実行時になって初めて気づく事態を避けられる。

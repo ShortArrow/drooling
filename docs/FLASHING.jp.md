@@ -10,14 +10,14 @@ RESET を押す)。2回目以降はボタン不要。
 `drool` は本リポジトリで開発している Rust 製書き込みツール
 (`tools/drool`)。どこで使うかで手順が変わる。
 
-- **本リポジトリのチェックアウト内**ならインストール不要: 設定済みの
-  runner `cargo run -q -p drool -- run` が同梱コピーをその場でビルドして
-  実行する。
+- **本リポジトリをチェックアウトしたディレクトリ内**では、インストールは不要。
+  設定済みの runner `cargo run -q -p drool -- run` が、同梱の `drool` を
+  ビルドして実行する。
 - **自分のプロジェクト**では `cargo install drool` で一度インストールし、
   `.cargo/config.toml` に `runner = "drool run"` を設定する。
 
-`run <ELF>` の1回でぜんぶ終わる。既に BOOTSEL 状態のデバイスにも同じ
-コマンドでよい。ほかに `reboot [--app]`(書き込みなしの再起動のみ)と
+`run <ELF>` を一度実行するだけで、書き込みに必要な一連の操作が完了する。
+すでに BOOTSEL モードのデバイスにも同じコマンドを使える。ほかに `reboot [--app]`(書き込みなしの再起動のみ)と
 `flash <ELF> [--no-run]`(最後の再起動を行わない書き込み)がある。
 
 ### ボードが2台以上あるとき
@@ -88,7 +88,7 @@ Windows で RP2040 に書き込む場合、picotool は `picotool load -f` に�
 2段階の操作が必要なのは picotool の方針によるもので、プラットフォーム上の
 制約ではない。`drool` なら、Windows でも RP2040 に1コマンドで書き込める。
 
-cargo runner を使わず手で叩く場合も同じ2段階:
+cargo runner を使わずにコマンドを手動で実行する場合も、手順は同じ2段階となる。
 
 ```sh
 picotool reboot -f -u                    # 実行中ファーム -> BOOTSEL
@@ -97,5 +97,5 @@ picotool load -x -t elf <ELF のパス>     # 書き込んで実行
 
 > **Linux/macOS の注意**: `drool` はバッチファイルを介さない純 Rust
 > 実装のため両方で動作するはずだが、本プロジェクトでの検証は Windows
-> のみ。Linux では実行中デバイスの reset interface と BOOTSEL デバイスの
-> 両方に udev rules が必要(または root で実行)。
+> のみ。Linux では、root で実行する場合を除き、ファームウェア実行中のデバイスの
+> reset interface と BOOTSEL デバイスの両方に udev ルールを設定する必要がある。

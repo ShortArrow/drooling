@@ -2,8 +2,8 @@
 
 [English](DESIGN.md) | [日本語](DESIGN.jp.md)
 
-C の世界で Pico SDK が提供しているものとの対応は
-[PICO-SDK.jp.md](PICO-SDK.jp.md) にある。
+本クレートの各機能と C 用の Pico SDK が提供する機能との対応については、
+[PICO-SDK.jp.md](PICO-SDK.jp.md) を参照。
 
 ## 動作原理
 
@@ -23,8 +23,8 @@ C の世界で Pico SDK が提供しているものとの対応は
 1つの interface で両チップをカバーできる。
 
 デバイスは Microsoft OS 2.0 ディスクリプタも持つ(`src/ms_os_20.rs`)。
-その役割は、Zadig も手動ドライバ導入もなしに Windows が vendor interface へ
-WinUSB をバインドするようにすること、それだけ。
+その役割は、Windows が vendor interface に WinUSB を自動的にバインドできるように
+することだけ。Zadig も手動のドライバ導入も要らない。
 
 リクエストコード・`wValue` のレイアウト・転送単位の手順は
 [PROTOCOL.jp.md](PROTOCOL.jp.md) にある。
