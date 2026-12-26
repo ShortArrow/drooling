@@ -24,8 +24,10 @@ runner = "drool run"
 
 ## More than one board
 
-With several candidate boards attached, `drool` lists them and stops
-instead of picking one. Name the board with `--serial <SERIAL>`,
+With several candidate boards attached, `drool` does not pick one. From
+a terminal it lists them with numbers and asks which one to act on; from
+a pipe or CI, or with `--no-prompt`, it lists them and stops, showing
+the options that name each board. Name the board with `--serial <SERIAL>`,
 `--port <PORTS>` (the hub port chain, e.g. `10.4`) or `--bus <BUS>`, on
 any of the three commands:
 

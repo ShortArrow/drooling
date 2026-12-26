@@ -23,9 +23,12 @@ for flashing without the final restart.
 
 ### More than one board
 
-With several candidate boards attached, `drool` does not pick one: it
-lists them and stops. Name the board with any of these options, which
-`run`, `reboot` and `flash` all take; every option given must match.
+With several candidate boards attached, `drool` does not pick one. Run
+from a terminal, it lists them with numbers and asks which one to act
+on; anything but a number on the list cancels. Run from a pipe or CI, or
+with `--no-prompt`, it lists them and stops, and shows the options that
+name each board. Name the board with any of these options, which `run`,
+`reboot` and `flash` all take; every option given must match.
 
 | Option | Matches |
 | ------ | ------- |
