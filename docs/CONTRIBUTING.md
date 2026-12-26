@@ -18,11 +18,12 @@ and `thumbv8m.main-none-eabihf` targets automatically. For RP2350, run
 
 ## Architecture
 
-`no_std` library crate plus a demo binary in `examples/`.
+`no_std` library crate plus one demo binary per chip in `examples/`.
 
 ```
 consumer firmware ──▶ picotool_reset (UsbClass) ──▶ ms_os_20 (descriptor data)
-                                   └──▶ rp2040_hal::rom_data (BOOTSEL reboot)
+                                   ├──▶ protocol (request parsing)
+                                   └──▶ rp2040_hal::rom_data / rp235x_hal::reboot (BOOTSEL reboot)
 
 drool (tools/drool) ──▶ nusb (reset) / picoboot (BOOTSEL flashing)
 ```
@@ -32,7 +33,9 @@ drool (tools/drool) ──▶ nusb (reset) / picoboot (BOOTSEL flashing)
   what makes the structural tests possible.
 - **picotool_reset**: the `UsbClass` implementation — interface
   descriptor, BOS/MS OS 2.0 request handling, reset request handling.
-  Target-gated (`arm` + `none`).
+  Target-gated (`arm` + `none`, with the `rp2040` or `rp2350` feature).
+- **protocol**: pure parsing of the reset request's `wValue`, tested on
+  the host.
 
 Design decisions are recorded in [adr/](adr/).
 
