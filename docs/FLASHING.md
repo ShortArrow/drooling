@@ -40,9 +40,15 @@ only the BOOTSEL device that appears there. As a cargo runner the option
 goes before the ELF path cargo appends: `runner = "drool run --port 10.4"`.
 
 When the operating system does not report the bus or the port a running
-board is on, `run` cannot follow it and stops before rebooting it, even
-if it is the only board attached. Put the board in BOOTSEL mode with its
-button and use `drool flash`.
+board is on, `run` cannot follow it through the reboot. If it is the only
+candidate attached, `run` reboots it and flashes the one BOOTSEL device
+that appears, and stops without writing if several appear. A different
+board that shows up in BOOTSEL mode before the rebooted one does is
+flashed in its place, so leave other boards alone meanwhile, including a
+Pico without the reset interface, which `run` does not count as a
+candidate. With other candidates attached, `run`
+stops before rebooting; put the board in BOOTSEL mode with its button and
+use `drool flash`.
 
 What actually happens on the wire is in [PROTOCOL.md](PROTOCOL.md).
 

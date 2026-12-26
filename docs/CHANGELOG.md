@@ -22,10 +22,12 @@ under `### Breaking`.
 - `drool` resets the PICOBOOT interface before its first command,
   clearing state an interrupted earlier session may have left in the
   ROM.
-- `drool run` stops before rebooting a running board whose bus or port
-  the operating system does not report, even when it is the only board
-  attached; before, it rebooted and flashed it. Put the board in BOOTSEL
-  mode and use `drool flash`.
+- When the operating system does not report the bus or port of a running
+  board, `drool run` cannot follow it through the reboot. With other
+  candidates attached it now stops before rebooting; put the board in
+  BOOTSEL mode and use `drool flash`. As the only candidate it is
+  rebooted and flashed as before, except that nothing is written when
+  several BOOTSEL devices appear.
 
 ### Added
 
