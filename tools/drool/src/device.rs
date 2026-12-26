@@ -7,7 +7,7 @@ use nusb::MaybeFuture;
 use picoboot::Target;
 
 use crate::reset;
-use crate::select::{find_at, Candidate, Location, Mode};
+use crate::select::{find_at, only_arrival, Candidate, Location, Mode};
 
 /// An attached board together with the handle that reaches it.
 pub struct Board {
@@ -92,6 +92,29 @@ pub fn wait_for_bootsel_at(
             bail!(
                 "no BOOTSEL device appeared on port {} within {:.0?} of the BOOTSEL reboot request",
                 origin.ports_dotted(),
+                timeout
+            );
+        }
+        std::thread::sleep(interval);
+    }
+}
+
+/// Waits for a board to enumerate in BOOTSEL mode when no other candidate was
+/// attached before the reboot, polling every `interval`.
+///
+/// Several BOOTSEL boards are refused: nothing says which one was rebooted.
+pub fn wait_for_only_bootsel(timeout: Duration, interval: Duration) -> Result<Board> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let mut boards = attached_in_bootsel()?;
+        let candidates: Vec<Candidate> =
+            boards.iter().map(|board| board.candidate.clone()).collect();
+        if let Some(index) = only_arrival(&candidates)? {
+            return Ok(boards.swap_remove(index));
+        }
+        if Instant::now() >= deadline {
+            bail!(
+                "no BOOTSEL device appeared within {:.0?} of the BOOTSEL reboot request",
                 timeout
             );
         }

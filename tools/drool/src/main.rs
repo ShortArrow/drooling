@@ -19,7 +19,7 @@ use clap::{Args, Parser, Subcommand};
 
 use device::Board;
 use reset::RebootTarget;
-use select::{origin_of, select, Candidate, Mode, PortChain, SelectError, Selector};
+use select::{follow, select, Candidate, Follow, Mode, PortChain, SelectError, Selector};
 
 /// How long `run` waits for the ROM to re-enumerate as PICOBOOT.
 const BOOTSEL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -151,8 +151,10 @@ fn cmd_flash(elf: &Path, run_after: bool, selector: &Selector) -> Result<()> {
 }
 
 fn cmd_run(elf: &Path, selector: &Selector) -> Result<()> {
+    let boards = device::attached()?;
+    let attached = boards.len();
     let board = choose(
-        device::attached()?,
+        boards,
         selector,
         "found neither a running device with the drooling reset interface \
          (vendor class 0xFF, subclass 0x00, protocol 0x01) nor a device in BOOTSEL mode",
@@ -164,10 +166,17 @@ fn cmd_run(elf: &Path, selector: &Selector) -> Result<()> {
             board
         }
         Mode::Running => {
-            let origin = origin_of(&board.candidate)?.clone();
+            let how = follow(&board.candidate, attached)?;
             reboot_running(&board, RebootTarget::Bootsel)?;
             println!("Waiting for the ROM to enumerate...");
-            device::wait_for_bootsel_at(&origin, BOOTSEL_TIMEOUT, BOOTSEL_POLL_INTERVAL)?
+            match how {
+                Follow::At(origin) => {
+                    device::wait_for_bootsel_at(&origin, BOOTSEL_TIMEOUT, BOOTSEL_POLL_INTERVAL)?
+                }
+                Follow::OnlyArrival => {
+                    device::wait_for_only_bootsel(BOOTSEL_TIMEOUT, BOOTSEL_POLL_INTERVAL)?
+                }
+            }
         }
     };
 
