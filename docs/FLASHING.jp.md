@@ -38,6 +38,11 @@ RESET を押す)。2回目以降はボタン不要。
 書き込む。cargo runner では、cargo が末尾に付ける ELF パスの前に書く:
 `runner = "drool run --port 10.4"`。
 
+実行中のボードがどのバスとポートにあるかを OS が報告しないとき、`run` は
+ボードを追えないので、再起動する前に止まる。つながっているボードが
+1台だけでも止まる。その場合は、ボタンでボードを BOOTSEL モードにして
+`drool flash` を使う。
+
 ワイヤ上で実際に何が起きるかは [PROTOCOL.jp.md](PROTOCOL.jp.md) にある。
 
 ## picotool で書き込む場合

@@ -39,6 +39,11 @@ change. `run` follows the board it rebooted by bus and port, and flashes
 only the BOOTSEL device that appears there. As a cargo runner the option
 goes before the ELF path cargo appends: `runner = "drool run --port 10.4"`.
 
+When the operating system does not report which bus and port a running
+board is on, `run` cannot follow it and stops before rebooting it, even
+if it is the only board attached. Put the board in BOOTSEL mode with its
+button and use `drool flash`.
+
 What actually happens on the wire is in [PROTOCOL.md](PROTOCOL.md).
 
 ## Flashing with picotool instead
