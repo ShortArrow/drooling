@@ -330,6 +330,14 @@ mod tests {
     }
 
     #[test]
+    fn a_board_at_an_unknown_location_is_still_chosen_by_serial() {
+        let mut lost = board(Mode::Running, Some("A"), "1", &[2]);
+        lost.location = None;
+        let boards = [lost, board(Mode::Running, Some("B"), "1", &[3])];
+        assert_eq!(select(&boards, &by_serial("A")), Ok(0));
+    }
+
+    #[test]
     fn a_board_at_an_unknown_location_never_matches_a_port() {
         let mut lost = board(Mode::Running, Some("A"), "1", &[2]);
         lost.location = None;
