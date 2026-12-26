@@ -97,7 +97,8 @@ pub struct Selector {
 }
 
 impl Selector {
-    fn is_empty(&self) -> bool {
+    /// Whether the user named no board at all.
+    pub fn is_empty(&self) -> bool {
         self.serial.is_none() && self.bus.is_none() && self.ports.is_none()
     }
 
@@ -159,6 +160,101 @@ impl fmt::Display for SelectError {
     }
 }
 
+impl SelectError {
+    /// The boards the refusal lists, in the order it lists them.
+    pub fn listed(&self) -> &[Candidate] {
+        match self {
+            SelectError::NoCandidates => &[],
+            SelectError::Unspecified(listed)
+            | SelectError::NoMatch(listed)
+            | SelectError::MultipleMatches(listed) => listed,
+        }
+    }
+}
+
+/// For each board in `listed`, in order, the flags that name it among all
+/// the `attached` boards.
+pub fn naming_help(listed: &[Candidate], attached: &[Candidate]) -> String {
+    let mut help = String::from("the flags that name each one listed:");
+    for candidate in listed {
+        help.push_str("\n  ");
+        match naming(candidate, attached) {
+            Some(flags) => help.push_str(&flags),
+            None => help.push_str("(nothing tells this one apart; unplug the others)"),
+        }
+    }
+    help
+}
+
+/// The selector flags that name `candidate` and no other `attached` board,
+/// or `None` when nothing tells it apart.
+///
+/// The serial is preferred, then the port chain, then port chain and bus.
+/// A serial or bus that could not be typed back as shown is passed over.
+pub fn naming(candidate: &Candidate, attached: &[Candidate]) -> Option<String> {
+    let names_it_alone = |selector: &Selector| {
+        selector.matches(candidate)
+            && attached
+                .iter()
+                .filter(|other| selector.matches(other))
+                .count()
+                == 1
+    };
+
+    if let Some(serial) = candidate.serial.as_ref().filter(|serial| is_a_plain_word(serial)) {
+        let by_serial = Selector {
+            serial: Some(serial.clone()),
+            ..Selector::default()
+        };
+        if names_it_alone(&by_serial) {
+            return Some(format!("--serial {serial}"));
+        }
+    }
+
+    let location = candidate
+        .location
+        .as_ref()
+        .filter(|location| !location.ports.is_empty())?;
+    let by_port = Selector {
+        ports: Some(location.ports.clone()),
+        ..Selector::default()
+    };
+    if names_it_alone(&by_port) {
+        return Some(format!("--port {}", location.ports_dotted()));
+    }
+
+    let by_port_and_bus = Selector {
+        bus: Some(location.bus.clone()),
+        ..by_port
+    };
+    (survives_double_quotes(&location.bus) && names_it_alone(&by_port_and_bus)).then(|| {
+        format!(
+            "--port {} --bus \"{}\"",
+            location.ports_dotted(),
+            location.bus
+        )
+    })
+}
+
+/// Whether `text` reaches a program unchanged, and as a value rather than a
+/// flag, when typed bare in a shell.
+fn is_a_plain_word(text: &str) -> bool {
+    !text.is_empty()
+        && !text.starts_with('-')
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+}
+
+/// Whether `text` reaches a program unchanged when typed between double
+/// quotes in bash, PowerShell or cmd.
+fn survives_double_quotes(text: &str) -> bool {
+    !text.is_empty()
+        && text.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '(' | ')' | '#' | '&' | '_' | '.' | '-' | ':')
+        })
+}
+
 impl std::error::Error for SelectError {}
 
 /// Picks the one candidate `selector` designates, as an index into `candidates`.
@@ -170,9 +266,7 @@ pub fn select(candidates: &[Candidate], selector: &Selector) -> Result<usize, Se
         return Err(SelectError::NoCandidates);
     }
 
-    let matched: Vec<usize> = (0..candidates.len())
-        .filter(|&index| selector.matches(&candidates[index]))
-        .collect();
+    let matched = matching(candidates, selector);
 
     match matched[..] {
         [] => Err(SelectError::NoMatch(candidates.to_vec())),
@@ -185,6 +279,18 @@ pub fn select(candidates: &[Candidate], selector: &Selector) -> Result<usize, Se
                 .collect(),
         )),
     }
+}
+
+/// The indices of the candidates `selector` leaves in the running: every
+/// candidate for an empty selector, otherwise the ones it matches.
+///
+/// When [`select`] refuses with [`SelectError::Unspecified`] or
+/// [`SelectError::MultipleMatches`], these are the candidates it listed, in
+/// the same order — as indices, because two boards can look identical.
+pub fn matching(candidates: &[Candidate], selector: &Selector) -> Vec<usize> {
+    (0..candidates.len())
+        .filter(|&index| selector.matches(&candidates[index]))
+        .collect()
 }
 
 /// Finds the board that was rebooted from `origin` among the BOOTSEL boards.
@@ -390,6 +496,218 @@ mod tests {
             ports: Some(ports.to_vec()),
             ..Selector::default()
         }
+    }
+
+    #[test]
+    fn a_board_is_named_by_its_serial_when_no_other_listed_board_shares_it() {
+        let boards = [
+            board(Mode::Running, Some("A"), "1", &[2]),
+            board(Mode::Running, Some("B"), "1", &[3]),
+        ];
+        assert_eq!(naming(&boards[0], &boards), Some("--serial A".to_owned()));
+        assert_eq!(naming(&boards[1], &boards), Some("--serial B".to_owned()));
+    }
+
+    #[test]
+    fn a_board_without_a_serial_of_its_own_is_named_by_its_port() {
+        let boards = [
+            board(Mode::Bootsel, None, "1", &[10, 4]),
+            board(Mode::Bootsel, Some("A"), "1", &[3]),
+            board(Mode::Bootsel, Some("A"), "1", &[5]),
+        ];
+        assert_eq!(naming(&boards[0], &boards), Some("--port 10.4".to_owned()));
+        assert_eq!(naming(&boards[1], &boards), Some("--port 3".to_owned()));
+    }
+
+    #[test]
+    fn boards_on_the_same_port_of_different_buses_are_named_by_port_and_bus() {
+        let boards = [
+            board(Mode::Bootsel, None, "one", &[2]),
+            board(Mode::Bootsel, None, "two", &[2]),
+        ];
+        assert_eq!(
+            naming(&boards[1], &boards),
+            Some("--port 2 --bus \"two\"".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_serial_that_cannot_be_typed_as_is_does_not_name_a_board() {
+        let boards = [
+            board(Mode::Running, Some(""), "1", &[2]),
+            board(Mode::Running, Some("my board"), "1", &[3]),
+            board(Mode::Running, Some("a\"b"), "1", &[4]),
+        ];
+        assert_eq!(naming(&boards[0], &boards), Some("--port 2".to_owned()));
+        assert_eq!(naming(&boards[1], &boards), Some("--port 3".to_owned()));
+        assert_eq!(naming(&boards[2], &boards), Some("--port 4".to_owned()));
+    }
+
+    #[test]
+    fn a_bus_that_cannot_be_quoted_does_not_name_a_board() {
+        for bus in ["o\"ne", "$one", "o`ne", "o\\ne", "%one%", "o ne", ""] {
+            let boards = [
+                board(Mode::Bootsel, None, bus, &[2]),
+                board(Mode::Bootsel, None, "two", &[2]),
+            ];
+            assert_eq!(naming(&boards[0], &boards), None, "bus {bus:?}");
+        }
+    }
+
+    #[test]
+    fn a_bus_as_windows_spells_it_can_name_a_board() {
+        let boards = [
+            board(Mode::Bootsel, None, "PCIROOT(0)#PCI(0201)#USBROOT(0)", &[2]),
+            board(Mode::Bootsel, None, "two", &[2]),
+        ];
+        assert_eq!(
+            naming(&boards[0], &boards),
+            Some("--port 2 --bus \"PCIROOT(0)#PCI(0201)#USBROOT(0)\"".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_serial_that_reads_as_a_flag_does_not_name_a_board() {
+        let boards = [
+            board(Mode::Running, Some("-x"), "1", &[2]),
+            board(Mode::Running, Some("B"), "1", &[3]),
+        ];
+        assert_eq!(naming(&boards[0], &boards), Some("--port 2".to_owned()));
+    }
+
+    #[test]
+    fn an_empty_port_chain_does_not_name_a_board() {
+        let boards = [
+            board(Mode::Bootsel, None, "1", &[]),
+            board(Mode::Bootsel, None, "1", &[2]),
+        ];
+        assert_eq!(naming(&boards[0], &boards), None);
+    }
+
+    #[test]
+    fn a_name_must_tell_a_board_from_every_attached_board_not_only_the_listed() {
+        let boards = [
+            board(Mode::Running, Some("A"), "one", &[2]),
+            board(Mode::Running, Some("A"), "one", &[3]),
+            board(Mode::Running, Some("B"), "two", &[2]),
+        ];
+        let listed = &boards[..2];
+        assert_eq!(
+            naming_help(listed, &boards),
+            "the flags that name each one listed:\
+             \n  --port 2 --bus \"one\"\
+             \n  --port 3"
+        );
+    }
+
+    #[test]
+    fn a_board_nothing_tells_apart_has_no_name() {
+        let mut twin = board(Mode::Bootsel, None, "1", &[2]);
+        twin.location = None;
+        let boards = [twin.clone(), twin];
+        assert_eq!(naming(&boards[0], &boards), None);
+    }
+
+    #[test]
+    fn a_refusal_shows_how_to_name_each_listed_board() {
+        let mut twin = board(Mode::Bootsel, None, "1", &[9]);
+        twin.location = None;
+        let boards = [
+            board(Mode::Running, Some("A"), "1", &[2]),
+            board(Mode::Bootsel, None, "1", &[10, 4]),
+            twin,
+        ];
+        let refusal = SelectError::Unspecified(boards.to_vec());
+        assert_eq!(
+            naming_help(refusal.listed(), &boards),
+            "the flags that name each one listed:\
+             \n  --serial A\
+             \n  --port 10.4\
+             \n  (nothing tells this one apart; unplug the others)"
+        );
+    }
+
+    #[test]
+    fn every_name_shown_selects_exactly_its_board() {
+        let boards = [
+            board(Mode::Running, Some("A"), "one", &[2]),
+            board(Mode::Bootsel, Some("A"), "one", &[3]),
+            board(Mode::Bootsel, None, "one", &[4]),
+            board(Mode::Bootsel, None, "two", &[4]),
+        ];
+        let expected = [
+            by_ports(&[2]),
+            by_ports(&[3]),
+            Selector {
+                bus: Some("one".to_owned()),
+                ..by_ports(&[4])
+            },
+            Selector {
+                bus: Some("two".to_owned()),
+                ..by_ports(&[4])
+            },
+        ];
+        let shown = [
+            "--port 2",
+            "--port 3",
+            "--port 4 --bus \"one\"",
+            "--port 4 --bus \"two\"",
+        ];
+        for index in 0..boards.len() {
+            assert_eq!(naming(&boards[index], &boards).as_deref(), Some(shown[index]));
+            assert_eq!(select(&boards, &expected[index]), Ok(index));
+        }
+    }
+
+    #[test]
+    fn an_empty_selector_leaves_every_candidate_in_the_running() {
+        let boards = [
+            board(Mode::Running, Some("A"), "1", &[2]),
+            board(Mode::Bootsel, Some("B"), "1", &[3]),
+        ];
+        assert_eq!(matching(&boards, &Selector::default()), vec![0, 1]);
+    }
+
+    #[test]
+    fn a_selector_leaves_only_its_matches_in_the_running() {
+        let boards = [
+            board(Mode::Running, Some("A"), "1", &[2]),
+            board(Mode::Running, Some("B"), "1", &[3]),
+            board(Mode::Bootsel, Some("A"), "2", &[2]),
+        ];
+        assert_eq!(matching(&boards, &by_serial("A")), vec![0, 2]);
+        assert_eq!(matching(&boards, &by_serial("C")), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn boards_that_look_identical_stay_apart_as_indices() {
+        let mut twin = board(Mode::Bootsel, None, "1", &[2]);
+        twin.location = None;
+        let boards = [twin.clone(), twin];
+        assert_eq!(matching(&boards, &Selector::default()), vec![0, 1]);
+    }
+
+    #[test]
+    fn the_candidates_in_the_running_are_the_ones_a_refusal_lists() {
+        let boards = [
+            board(Mode::Running, Some("A"), "1", &[2]),
+            board(Mode::Running, Some("B"), "1", &[3]),
+            board(Mode::Bootsel, Some("A"), "2", &[2]),
+        ];
+        let listed = |selector: &Selector| -> Vec<Candidate> {
+            matching(&boards, selector)
+                .into_iter()
+                .map(|index| boards[index].clone())
+                .collect()
+        };
+        assert_eq!(
+            select(&boards, &Selector::default()),
+            Err(SelectError::Unspecified(listed(&Selector::default())))
+        );
+        assert_eq!(
+            select(&boards, &by_serial("A")),
+            Err(SelectError::MultipleMatches(listed(&by_serial("A"))))
+        );
     }
 
     #[test]

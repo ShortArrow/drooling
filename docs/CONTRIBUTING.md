@@ -39,7 +39,7 @@ Design decisions are recorded in [adr/](adr/).
 ```console
 $ cargo test --lib --target x86_64-pc-windows-msvc    # host (Windows)
 $ cargo test --lib --target x86_64-unknown-linux-gnu  # host (Linux)
-$ cargo test -p drool                                 # host tool (33 tests)
+$ cargo test -p drool                                 # host tool (58 tests)
 ```
 
 Naming the host target explicitly keeps these tests host-only even if a
@@ -70,7 +70,8 @@ works.
 | Running device, full cycle | `cargo rp2040` / `cargo rp2350` | Reset, BOOTSEL, write, verify, ending in "Rebooting into the application"; the device re-enumerates as the demo |
 | Device already in BOOTSEL | `drool run <ELF>` | Reset step skipped, flashes and restarts |
 | Reset only | `drool reboot --app` | Device re-enumerates without being reflashed |
-| Two boards, none named | `drool run <ELF>` | Both listed, neither rebooted nor flashed |
+| Two boards, none named, from a terminal | `drool run <ELF>` | Both listed with numbers and a question; only the board answered is rebooted and flashed |
+| Two boards, none named, no question | `drool run --no-prompt <ELF>` | Both listed, neither rebooted nor flashed |
 | Two boards, one named | `drool run --port <PORTS> <ELF>` | Only the named board is rebooted and flashed |
 | Another board already in BOOTSEL | `drool run --port <PORTS> <ELF>` on the running board | The running board is flashed; the BOOTSEL board is left untouched |
 

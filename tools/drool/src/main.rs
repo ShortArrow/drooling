@@ -8,9 +8,11 @@
 mod device;
 mod flash;
 mod plan;
+mod prompt;
 mod reset;
 mod select;
 
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -19,7 +21,10 @@ use clap::{Args, Parser, Subcommand};
 
 use device::Board;
 use reset::RebootTarget;
-use select::{follow, select, Candidate, Follow, Mode, PortChain, SelectError, Selector};
+use select::{
+    follow, matching, naming, naming_help, select, Candidate, Follow, Mode, PortChain,
+    SelectError, Selector,
+};
 
 /// How long `run` waits for the ROM to re-enumerate as PICOBOOT.
 const BOOTSEL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -47,14 +52,32 @@ struct Target {
     /// Act on the board on this USB bus, spelled as drool lists it.
     #[arg(long, value_name = "BUS")]
     bus: Option<String>,
+    /// Never ask which board to act on: refuse when several fit, as is done
+    /// anyway when drool is not run from a terminal.
+    #[arg(long)]
+    no_prompt: bool,
 }
 
-impl From<Target> for Selector {
+/// The board the user asked for, and whether they may be asked to narrow it
+/// down.
+struct Wanted {
+    selector: Selector,
+    may_ask: bool,
+}
+
+impl From<Target> for Wanted {
     fn from(target: Target) -> Self {
-        Selector {
-            serial: target.serial,
-            bus: target.bus,
-            ports: target.port.map(|PortChain(ports)| ports),
+        Wanted {
+            selector: Selector {
+                serial: target.serial,
+                bus: target.bus,
+                ports: target.port.map(|PortChain(ports)| ports),
+            },
+            may_ask: prompt::may_ask(
+                target.no_prompt,
+                std::io::stdin().is_terminal(),
+                std::io::stderr().is_terminal(),
+            ),
         }
     }
 }
@@ -107,16 +130,53 @@ fn main() -> Result<()> {
 
 /// Picks the one board `selector` designates; `none_attached` is the error
 /// when `boards` is empty.
-fn choose(mut boards: Vec<Board>, selector: &Selector, none_attached: &str) -> Result<Board> {
+///
+/// When several boards fit, the user is asked which one if they may be;
+/// otherwise several boards are refused.
+fn choose(mut boards: Vec<Board>, wanted: &Wanted, none_attached: &str) -> Result<Board> {
     let candidates: Vec<Candidate> = boards.iter().map(|board| board.candidate.clone()).collect();
-    match select(&candidates, selector) {
+    match select(&candidates, &wanted.selector) {
         Ok(index) => Ok(boards.swap_remove(index)),
         Err(SelectError::NoCandidates) => bail!("{none_attached}"),
-        Err(refusal) => Err(refusal.into()),
+        Err(SelectError::Unspecified(_) | SelectError::MultipleMatches(_)) if wanted.may_ask => {
+            let index = ask_which(&candidates, &wanted.selector)?;
+            Ok(boards.swap_remove(index))
+        }
+        Err(refusal) => bail!(
+            "{refusal}\n{}",
+            naming_help(refusal.listed(), &candidates)
+        ),
     }
 }
 
-fn cmd_reboot(app: bool, selector: &Selector) -> Result<()> {
+/// Asks which of the boards `selector` leaves in the running to act on, and
+/// returns its index into `candidates`.
+fn ask_which(candidates: &[Candidate], selector: &Selector) -> Result<usize> {
+    let in_the_running = matching(candidates, selector);
+    let listed: Vec<Candidate> = in_the_running
+        .iter()
+        .map(|&index| candidates[index].clone())
+        .collect();
+
+    if selector.is_empty() {
+        eprintln!("Several boards are attached:");
+    } else {
+        eprintln!("The given selection matches several boards:");
+    }
+    let answer = prompt::ask(&listed, &mut std::io::stdin().lock(), &mut std::io::stderr())
+        .context("failed to ask which board to act on")?;
+    let Some(chosen) = answer else {
+        bail!("no board was chosen; name one with --serial, --port or --bus");
+    };
+
+    eprintln!("Acting on {}", listed[chosen]);
+    if let Some(flags) = naming(&listed[chosen], candidates) {
+        eprintln!("To skip this question next time, pass: {flags}");
+    }
+    Ok(in_the_running[chosen])
+}
+
+fn cmd_reboot(app: bool, wanted: &Wanted) -> Result<()> {
     let direction = if app {
         RebootTarget::Application
     } else {
@@ -125,7 +185,7 @@ fn cmd_reboot(app: bool, selector: &Selector) -> Result<()> {
 
     let mut running = device::attached()?;
     running.retain(|board| board.candidate.mode == Mode::Running);
-    let board = choose(running, selector, NO_RESET_INTERFACE)?;
+    let board = choose(running, wanted, NO_RESET_INTERFACE)?;
 
     reboot_running(&board, direction)
 }
@@ -141,21 +201,21 @@ fn reboot_running(board: &Board, direction: RebootTarget) -> Result<()> {
     Ok(())
 }
 
-fn cmd_flash(elf: &Path, run_after: bool, selector: &Selector) -> Result<()> {
+fn cmd_flash(elf: &Path, run_after: bool, wanted: &Wanted) -> Result<()> {
     let board = choose(
         device::attached_in_bootsel()?,
-        selector,
+        wanted,
         "no RP2040/RP2350 device found in BOOTSEL mode",
     )?;
     flash::flash_elf(elf, board.info, run_after)
 }
 
-fn cmd_run(elf: &Path, selector: &Selector) -> Result<()> {
+fn cmd_run(elf: &Path, wanted: &Wanted) -> Result<()> {
     let boards = device::attached()?;
     let attached = boards.len();
     let board = choose(
         boards,
-        selector,
+        wanted,
         "found neither a running device with the drooling reset interface \
          (vendor class 0xFF, subclass 0x00, protocol 0x01) nor a device in BOOTSEL mode",
     )?;
