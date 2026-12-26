@@ -31,8 +31,8 @@ you can force reboot into BOOTSEL mode via 'picotool reboot -f -u' instead.
 
 実装の注意: バッチファイル内で待ち時間を設けるには `ping -n 2 127.0.0.1` を
 使う。`timeout.exe` は、標準入力がリダイレクトされた環境(cargo runner 配下)
-では直ちに異常終了する。また、Git Bash 環境では GNU timeout が選択され、
-引数に互換性がない。
+では直ちに異常終了する。また、Git Bash 環境では `timeout.exe` と引数の
+互換性がない GNU timeout が選択される。
 
 ## Consequences
 
