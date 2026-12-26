@@ -235,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_running_board_at_an_unknown_port_is_not_rebooted() {
+    fn a_running_board_at_an_unknown_port_has_no_origin() {
         let running = Candidate {
             location: None,
             ..board(Mode::Running, Some("A"), "1", &[2])
