@@ -7,8 +7,8 @@
 RP2040 と RP2350 の Rust ファームウェアを、picotool の vendor reset interface 経由で
 ボタン操作なしに書き込むためのクレート。純 Rust・Pico SDK 互換・Windows 対応。
 
-`PicotoolReset` クラスを USB 複合デバイスに追加すると、ファームウェアの実行中でも
-`picotool reboot -f -u` でボードを BOOTSEL モードで再起動できる
+`PicotoolReset` クラスを USB 複合デバイスに追加すると、
+`picotool reboot -f -u` で実行中のファームウェアを BOOTSEL モードへ再起動できる
 (BOOTSEL ボタン不要)。BOS / Microsoft OS 2.0 ディスクリプタを同梱しているので、Windows では
 WinUSB が自動的にバインドされる。Zadig も手動のドライバ導入も要らない。
 
