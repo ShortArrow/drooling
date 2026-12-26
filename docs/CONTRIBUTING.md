@@ -44,7 +44,7 @@ Design decisions are recorded in [adr/](adr/).
 ```console
 $ cargo test --lib --target x86_64-pc-windows-msvc    # host (Windows)
 $ cargo test --lib --target x86_64-unknown-linux-gnu  # host (Linux)
-$ cargo test -p drool                                 # host tool (40 tests)
+$ cargo test -p drool                                 # host tool (48 tests)
 ```
 
 Naming the host target explicitly keeps these tests host-only even if a

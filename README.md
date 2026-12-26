@@ -3,6 +3,7 @@
 [English](README.md) | [日本語](docs/README.jp.md)
 
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/ShortArrow/drooling)
+[![Crates.io Version](https://img.shields.io/crates/v/drooling)](https://crates.io/crates/drooling)
 
 Button-free flashing for Rust firmware on RP2040 and RP2350, using picotool's vendor
 reset interface — pure Rust, Pico SDK compatible, works on Windows.
