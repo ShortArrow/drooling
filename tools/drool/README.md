@@ -37,8 +37,9 @@ A board's serial number in BOOTSEL differs from the one its firmware
 reports, so `run` follows the board it rebooted by bus and port and
 flashes only the BOOTSEL device that appears there. When the operating
 system does not report the bus or the port, a lone board is flashed as
-the single BOOTSEL device that appears next; `docs/FLASHING.md` in the
-repository says what that leaves open.
+the single BOOTSEL device that appears next, and nothing is written when
+several appear; `docs/FLASHING.md` in the repository says what that
+leaves open.
 
 ## What the firmware needs
 
