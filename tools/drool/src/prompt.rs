@@ -92,12 +92,14 @@ mod tests {
     fn surrounding_whitespace_is_ignored() {
         let boards = [board("A", 2), board("B", 3)];
         assert_eq!(answer(&boards, "  2 \r\n").0, Some(1));
+        assert_eq!(answer(&boards, "2").0, Some(1), "input ends without a newline");
     }
 
     #[test]
     fn an_empty_line_chooses_nothing() {
         let boards = [board("A", 2), board("B", 3)];
         assert_eq!(answer(&boards, "\n").0, None);
+        assert_eq!(answer(&boards, "   \n").0, None);
     }
 
     #[test]
@@ -112,6 +114,7 @@ mod tests {
         assert_eq!(answer(&boards, "0\n").0, None);
         assert_eq!(answer(&boards, "3\n").0, None);
         assert_eq!(answer(&boards, "-1\n").0, None);
+        assert_eq!(answer(&boards, "99999999999999999999999\n").0, None);
     }
 
     #[test]
