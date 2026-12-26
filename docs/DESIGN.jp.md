@@ -19,8 +19,9 @@
 ファームウェアはこの要求を受けて boot ROM へ制御を渡し
 (`src/picotool_reset.rs`)、デバイスは一度バスから消えて BOOTSEL デバイス
 として戻ってくる。以降、ホストは ROM と通信し、消去・書き込み・検証を行う。
-ファームウェアは RP2040 と RP2350 それぞれの ROM の入口を使うため、
-1つの interface で両チップをカバーできる。
+reset interface は RP2040 と RP2350 で共通。ファームウェアが呼び出す
+ROM API はチップの feature によってビルド時に決まり、実行時には
+切り替わらない。
 
 デバイスは Microsoft OS 2.0 ディスクリプタも持つ(`src/ms_os_20.rs`)。
 その役割は、Windows が vendor interface に WinUSB を自動的にバインドできるように

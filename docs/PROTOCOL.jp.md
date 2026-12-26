@@ -58,9 +58,9 @@ product id を手掛かりにしている箇所はないので、サードパー
 | 8 | GPIO アクティビティピンを指定する |
 | 9-14 | GPIO ピン番号(ビット8が立っている場合) |
 
-RP2040 では両フィールドがそのまま boot ROM の
-`reset_to_usb_boot(gpio_activity_pin_mask, disable_interface_mask)` の引数に
-対応する。ピン番号は `1 << pin` のマスクになる。
+RP2040 では、ピン番号を `1 << pin` のマスクに変換する。boot ROM の
+`reset_to_usb_boot` の第1引数にこのマスクを、第2引数に interface disable
+マスクを渡す。
 
 RP2350 ではファームウェアが代わりに boot ROM の reboot API を呼ぶ。
 そちらでは disable マスクのビット0がマスストレージ interface を、ビット1が
@@ -84,8 +84,8 @@ sequenceDiagram
     Note over W: vendor interface に WinUSB をバインド
 ```
 
-そもそも Windows に BOS ディスクリプタを要求させるのが `bcdUSB` の
-`0x0210`。BOS に含まれる MS OS 2.0 platform capability ディスクリプタは、
+`bcdUSB` を `0x0210` に設定して初めて、Windows は BOS ディスクリプタを
+要求する。BOS に含まれる MS OS 2.0 platform capability ディスクリプタは、
 174 バイトのディスクリプタセットがあることと、その取得に使う
 vendor request コードを Windows に通知する。Windows はその vendor request を
 `wIndex` 7 で送ってセットを取得する。
@@ -98,8 +98,9 @@ Windows は vendor interface に WinUSB を自動的にバインドする。Zadi
 
 ## BOOTSEL フェーズ
 
-reset 要求のあと、ファームウェアはもう動いていない。boot ROM が自前の
-USB デバイスとして列挙され、PICOBOOT 要求を受け付ける。`drool`(`picoboot` クレート経由)と
+reset 要求を受けたファームウェアは boot ROM に制御を渡す。制御が
+ファームウェアに戻ることはない。続いて boot ROM が自前の USB デバイス
+として列挙され、PICOBOOT 要求を受け付ける。`drool`(`picoboot` クレート経由)と
 picotool は、同じ interface を駆動し、どちらも次の操作を行う:
 
 - 4096 バイトのセクタ単位で消去し、
