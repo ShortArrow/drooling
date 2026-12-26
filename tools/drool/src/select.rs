@@ -197,6 +197,33 @@ pub fn find_at(origin: &Location, bootsel: &[Candidate]) -> Option<usize> {
         .position(|candidate| candidate.location.as_ref() == Some(origin))
 }
 
+/// A running board that could not be recognised once it reappears in BOOTSEL
+/// mode, because nothing says where it is plugged in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownOrigin(pub Candidate);
+
+impl fmt::Display for UnknownOrigin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the operating system did not report which USB port {} is on, so it \
+             cannot be told apart from other boards after the reboot; put it in \
+             BOOTSEL mode and use `drool flash`",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for UnknownOrigin {}
+
+/// Where `running` must reappear in BOOTSEL mode after it is rebooted.
+pub fn origin_of(running: &Candidate) -> Result<&Location, UnknownOrigin> {
+    running
+        .location
+        .as_ref()
+        .ok_or_else(|| UnknownOrigin(running.clone()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

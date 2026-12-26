@@ -19,7 +19,7 @@ use clap::{Args, Parser, Subcommand};
 
 use device::Board;
 use reset::RebootTarget;
-use select::{select, Candidate, Mode, PortChain, SelectError, Selector};
+use select::{origin_of, select, Candidate, Mode, PortChain, SelectError, Selector};
 
 /// How long `run` waits for the ROM to re-enumerate as PICOBOOT.
 const BOOTSEL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -164,14 +164,7 @@ fn cmd_run(elf: &Path, selector: &Selector) -> Result<()> {
             board
         }
         Mode::Running => {
-            let Some(origin) = board.candidate.location.clone() else {
-                bail!(
-                    "the operating system did not report which USB port {} is on, so it \
-                     cannot be told apart from other boards after the reboot; put it in \
-                     BOOTSEL mode and use `drool flash`",
-                    board.candidate
-                );
-            };
+            let origin = origin_of(&board.candidate)?.clone();
             reboot_running(&board, RebootTarget::Bootsel)?;
             println!("Waiting for the ROM to enumerate...");
             device::wait_for_bootsel_at(&origin, BOOTSEL_TIMEOUT, BOOTSEL_POLL_INTERVAL)?
