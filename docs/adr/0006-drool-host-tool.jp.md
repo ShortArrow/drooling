@@ -9,8 +9,9 @@ Accepted (2026-08-13)
 書き込みフローのホスト側は C++ 製の picotool に依存していた。picotool は
 RP2040 + Windows でワンショットの forced command(`picotool load -f`)を
 拒否するため、この組み合わせだけ2段階フロー(`reboot -f -u` → `load`)を
-バッチファイルで自動化していた。これは Windows の USB スタックの制約では
-なく picotool 側の方針であり、PICOBOOT を直接話せば回避できる。
+バッチファイルで自動化していた。この制限は Windows の USB スタックによる
+ものではなく、picotool 側の方針によるもので、PICOBOOT で直接通信すれば
+回避できる。
 
 目標は、すべてのプラットフォームで両チップへの書き込みを `cargo run` の
 1回の実行で済ませられるようにし、かつホスト側の処理も Rust で完結させる
@@ -27,10 +28,10 @@ PATH に追加しておく必要もある。
   既に BOOTSEL 状態なら reset 手順を飛ばす。
 - **デバイス発見と reset は `nusb`。** reset interface は class triple
   (`FF/00/01`)で探し、VID/PID には依存しない — サードパーティ VID の
-  ボードでもそのまま動く。送る class request は picotool と同じもの。
+  ボードでもそのまま動く。送る class request は picotool が送るものと同じ。
 - **対象のボードは推測しない。** 候補が複数あれば一覧を出して止まり、
-  `--serial`・`--port`・`--bus` での指定を求める。選択は USB に触れない
-  純粋な関数に分け、テストで固定する。`run` は再起動したボードをバスと
+  `--serial`・`--port`・`--bus` での指定を求める。ボードの選択処理は USB に
+  アクセスしない純粋な関数として切り出し、その挙動をテストで固定する。`run` は再起動したボードをバスと
   ポート列で追い、同じ位置に現れた BOOTSEL デバイスにだけ書き込む —
   ブート ROM は自前のシリアル番号を報告するため、再起動をまたいで変わら
   ない識別子は接続位置しかない。OS からボードの接続位置を取得できない
@@ -45,9 +46,9 @@ PATH に追加しておく必要もある。
   連続するページは1つのチャンクに結合する。互いに重なるセグメントは
   拒否する。USB を必要としないため
   ホストで CI にかけられる。
-- **runner は `cargo run -q -p drool -- run`** を両チップのターゲットに
-  設定する。`tools/flash.cmd` は picotool フォールバックとして残し、
-  `.cargo/config.toml` にコメント行で併記する。
+- **両チップのターゲットに、runner として `cargo run -q -p drool -- run`
+  を設定する。** `tools/flash.cmd` は picotool を使うフォールバックとして
+  残し、`.cargo/config.toml` にコメント行として併記する。
 
 ## Consequences
 

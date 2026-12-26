@@ -14,23 +14,25 @@ ROM の `reboot` API(`rp235x_hal::reboot`)を使う。プロトコル層
 
 制約: `rp235x-pac` 0.2 は `target_arch = "arm"` のすべてのターゲットで
 cortex-m 用ソースを選択する。一方、cortex-m 系の依存を宣言しているのは
-thumbv8m ターゲットに限られる。このため、thumbv6m(RP2040)のビルドに
+thumbv8m ターゲットだけである。このため、thumbv6m(RP2040)のビルドに
 `rp235x-pac` 0.2 が含まれると、コンパイルできなくなる。
 
 ## Decision
 
 - **features**: `default = []`、`rp2040 = ["dep:rp2040-hal"]`、
-  `rp2350 = ["dep:rp235x-hal"]`。同時有効は `compile_error!` で拒否する。
-  `default = []` で常に明示選択とする。理由: 両チップの対称性、
+  `rp2350 = ["dep:rp235x-hal"]`。両方の feature の同時有効化は
+  `compile_error!` で拒否する。`default = []` とし、チップの選択は常に
+  明示的に行う。理由: 両チップの対称性、
   `default-features = false` という間接的な指定の廃止、クレートが
   チップを推測しないこと。チップ未指定の `compile_error!` は arm/none
   ターゲット限定にして、ホスト(テスト・docs.rs・publish 検証)では
   チップを指定しなくてもビルドできるようにする。
 - **チップ差は `picotool_reset.rs` の私有関数2つ
   (`enter_bootsel` / `reboot_to_application`)の cfg 分岐に閉じ込める。**
-  RP2350 の `disable_interface_mask` は bit0 = MSD 無効、bit1 = picoboot
-  無効にマップする。RP2350 の ROM API には activity pin 引数が無いため、
-  プロトコル上は受理して無視する。
+  RP2350 では、`disable_interface_mask` の bit0 を MSD 無効に、bit1 を
+  picoboot 無効にマップする。RP2350 の ROM API には activity pin 引数が
+  無いため、プロトコル上は activity pin の指定を受理するが、その値は
+  無視する。
 - **例とリンカレイアウトもチップ別**: `[[example]]` の
   `required-features`、`memory/rp2040/` と `memory/rp2350/` の分離。
   `.cargo/config.toml` のターゲット選別は cfg() 述語
@@ -44,11 +46,11 @@ thumbv8m ターゲットに限られる。このため、thumbv6m(RP2040)のビ�
 ## Consequences
 
 - 利用側は `drooling = { version = "...", features = ["rp2040"] }` または
-  `features = ["rp2350"]` と書く。RP2350 行から `default-features = false`
+  `features = ["rp2350"]` と書く。RP2350 の行から `default-features = false`
   が消え、両チップの記述が対称になる。
 - コマンドラインでも `--no-default-features` は不要になり、
   `--features rp2040` / `--features rp2350` だけで足りる。
-- RP2350 は Windows でも単発 `picotool load -f` が使える(2段階の
+- RP2350 では Windows でも `picotool load -f` を単発で使える(2段階の
   `tools/flash.cmd` が必須なのは RP2040 + Windows のみ)。
 - 既存の `drooling = "0.1"`(チップ未指定)では、ファームウェア向けの
   ビルド時に `compile_error!` が発生する。このため、今回の変更は破壊的変更
