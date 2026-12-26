@@ -9,7 +9,7 @@ use picoboot::Target;
 use crate::reset;
 use crate::select::{find_at, only_arrival, Candidate, Location, Mode};
 
-/// An attached board together with the handle that reaches it.
+/// An attached board together with the information needed to open it.
 pub struct Board {
     pub candidate: Candidate,
     pub info: nusb::DeviceInfo,
