@@ -267,6 +267,19 @@ mod tests {
     }
 
     #[test]
+    fn segment_below_the_flash_window_is_dropped() {
+        let elf = elf_with_segments(&[
+            (0x0FFF_FF00, &[0x22; 256]),
+            (0x1000_0000, &[0x11; 256]),
+        ]);
+
+        let plan = write_plan(&elf).expect("the flash segment survives");
+
+        assert_eq!(plan.erase, vec![(0x1000_0000, 4096)]);
+        assert_eq!(plan.write, vec![(0x1000_0000, vec![0x11; 256])]);
+    }
+
+    #[test]
     fn page_aligned_segment_offset_into_a_sector_erases_the_whole_sector() {
         let elf = elf_with_segments(&[(0x1000_0100, &[0x5A; 256])]);
 
@@ -385,6 +398,22 @@ mod tests {
     }
 
     #[test]
+    fn segment_that_is_not_pt_load_is_dropped() {
+        let mut elf = elf_with_segments(&[
+            (0x1000_0000, &[0x44; 256]),
+            (0x1000_1000, &[0x33; 256]),
+        ]);
+        // Retype the first program header (right after the 52-byte ELF
+        // header) from PT_LOAD to PT_NOTE.
+        elf[52..56].copy_from_slice(&4u32.to_le_bytes());
+
+        let plan = write_plan(&elf).expect("the PT_LOAD segment survives");
+
+        assert_eq!(plan.erase, vec![(0x1000_1000, 4096)]);
+        assert_eq!(plan.write, vec![(0x1000_1000, vec![0x33; 256])]);
+    }
+
+    #[test]
     fn pages_with_a_gap_between_them_stay_separate_chunks() {
         let elf = elf_with_segments(&[
             (0x1000_0000, &[0x01; 256]),
@@ -405,6 +434,23 @@ mod tests {
                 (0x1000_0200, vec![0x02; 256]),
             ],
             "the untouched page between them is not written"
+        );
+    }
+
+    #[test]
+    fn separate_chunks_in_adjacent_sectors_share_one_erase_range() {
+        let elf = elf_with_segments(&[
+            (0x1000_0000, &[0x01; 256]),
+            (0x1000_1100, &[0x02; 256]),
+        ]);
+
+        let plan = write_plan(&elf).expect("both segments lie in flash");
+
+        assert_eq!(plan.write.len(), 2, "the pages are not contiguous");
+        assert_eq!(
+            plan.erase,
+            vec![(0x1000_0000, 8192)],
+            "sectors that touch coalesce even when their chunks do not"
         );
     }
 

@@ -288,6 +288,27 @@ mod tests {
     }
 
     #[test]
+    fn a_port_or_bus_selector_matching_several_lists_only_the_matches() {
+        let boards = [
+            board(Mode::Running, Some("A"), "1", &[2]),
+            board(Mode::Running, Some("B"), "2", &[2]),
+            board(Mode::Running, Some("C"), "2", &[3]),
+        ];
+        assert_eq!(
+            select(&boards, &by_ports(&[2])),
+            Err(SelectError::MultipleMatches(boards[..2].to_vec()))
+        );
+        let by_bus = Selector {
+            bus: Some("2".to_owned()),
+            ..Selector::default()
+        };
+        assert_eq!(
+            select(&boards, &by_bus),
+            Err(SelectError::MultipleMatches(boards[1..].to_vec()))
+        );
+    }
+
+    #[test]
     fn every_given_field_must_match() {
         let boards = [
             board(Mode::Running, Some("A"), "1", &[2]),

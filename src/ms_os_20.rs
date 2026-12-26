@@ -176,6 +176,17 @@ mod tests {
     }
 
     #[test]
+    fn bos_platform_capability_carries_the_ms_os_20_uuid_and_vendor_code() {
+        assert_eq!(&BOS_DESCRIPTOR[9..25], &MS_OS_20_PLATFORM_UUID, "platform capability UUID");
+        assert_eq!(
+            &BOS_DESCRIPTOR[25..29],
+            &MS_OS_20_DESCRIPTOR_SET[4..8],
+            "dwWindowsVersion matches the set header"
+        );
+        assert_eq!(BOS_DESCRIPTOR[31], MS_OS_20_VENDOR_CODE, "bMS_VendorCode");
+    }
+
+    #[test]
     fn update_interface_number_patches_function_subset() {
         let patched = update_interface_number(2);
         assert_eq!(patched[FUNCTION_SUBSET_FIRST_INTERFACE_OFFSET], 2);
