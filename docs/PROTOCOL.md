@@ -20,7 +20,7 @@ sequenceDiagram
     F--xH: USB disconnect
     R-->>H: enumerates as the BOOTSEL device
     H->>R: interface reset / exclusive access / exit XIP
-    loop per 4096-byte sector
+    loop per 4096-byte sector run
         H->>R: erase
     end
     loop per 256-byte page run

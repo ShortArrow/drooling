@@ -2,8 +2,10 @@
 
 ## Development setup
 
-Requirements: Rust (stable), `flip-link`, `picotool` v2.x in PATH,
-and an RP2040 or RP2350 board.
+Requirements: Rust (stable), `flip-link`, and an RP2040 or RP2350 board.
+`picotool` v2.x in PATH is needed only for the `tools/flash.cmd`
+fallback and for the `picotool reboot -f -u` check in the hardware test
+manifest below.
 
 ```console
 $ cargo install flip-link
@@ -16,11 +18,12 @@ and `thumbv8m.main-none-eabihf` targets automatically. For RP2350, run
 
 ## Architecture
 
-`no_std` library crate plus a demo binary in `examples/`.
+`no_std` library crate plus one demo binary per chip in `examples/`.
 
 ```
 consumer firmware ──▶ picotool_reset (UsbClass) ──▶ ms_os_20 (descriptor data)
-                                   └──▶ rp2040_hal::rom_data (BOOTSEL reboot)
+                                   ├──▶ protocol (request parsing)
+                                   └──▶ rp2040_hal::rom_data / rp235x_hal::reboot (BOOTSEL reboot)
 
 drool (tools/drool) ──▶ nusb (reset) / picoboot (BOOTSEL flashing)
 ```
@@ -30,7 +33,9 @@ drool (tools/drool) ──▶ nusb (reset) / picoboot (BOOTSEL flashing)
   what makes the structural tests possible.
 - **picotool_reset**: the `UsbClass` implementation — interface
   descriptor, BOS/MS OS 2.0 request handling, reset request handling.
-  Target-gated (`arm` + `none`).
+  Target-gated (`arm` + `none`, with the `rp2040` or `rp2350` feature).
+- **protocol**: pure parsing of the reset request's `wValue`, tested on
+  the host.
 
 Design decisions are recorded in [adr/](adr/).
 
@@ -39,7 +44,7 @@ Design decisions are recorded in [adr/](adr/).
 ```console
 $ cargo test --lib --target x86_64-pc-windows-msvc    # host (Windows)
 $ cargo test --lib --target x86_64-unknown-linux-gnu  # host (Linux)
-$ cargo test -p drool                                 # host tool (33 tests)
+$ cargo test -p drool                                 # host tool (48 tests)
 ```
 
 Naming the host target explicitly keeps these tests host-only even if a
@@ -76,9 +81,10 @@ works.
 
 ## Bilingual documentation
 
-`X.md` / `X.jp.md` pairs (README, ROADMAP) must change together — CI
-enforces this. ADRs are Japanese-canonical; English editions are optional
-and indexed in `adr/README.md`.
+Every `X.md` / `X.jp.md` pair must change together, and so must
+`README.md` and `docs/README.jp.md` — CI enforces this. ADRs are
+Japanese-canonical; English editions are optional and indexed in
+`adr/README.md`.
 
 ## Release
 

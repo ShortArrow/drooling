@@ -66,8 +66,8 @@ impl<B: UsbBus> UsbClass<B> for PicotoolReset {
     fn get_bos_descriptors(&self, writer: &mut BosWriter) -> Result<()> {
         // Write MS OS 2.0 Platform Capability Descriptor
         // writer.capability() adds 3 bytes: bLength, bDescriptorType, bDevCapabilityType
-        // We need to provide: bReserved (1) + UUID (16) + platform data (7) = 24 bytes
-        // Total: 3 (auto) + 24 (provided) = 27 bytes
+        // We need to provide: bReserved (1) + UUID (16) + platform data (8) = 25 bytes
+        // Total: 3 (auto) + 25 (provided) = 28 bytes
         //
         // BOS_DESCRIPTOR structure:
         // [0..5]: BOS header (skip)
@@ -76,11 +76,11 @@ impl<B: UsbBus> UsbClass<B> for PicotoolReset {
         // [7]: bDevCapabilityType (0x05) - skip
         // [8]: bReserved (0x00) - INCLUDE
         // [9..25]: UUID (16 bytes) - INCLUDE
-        // [25..32]: Platform data (7 bytes) - INCLUDE
+        // [25..33]: Platform data (8 bytes) - INCLUDE
 
         writer.capability(
             0x05, // bDevCapabilityType: Platform
-            &ms_os_20::BOS_DESCRIPTOR[8..], // bReserved + UUID + platform data (24 bytes)
+            &ms_os_20::BOS_DESCRIPTOR[8..], // bReserved + UUID + platform data (25 bytes)
         )?;
         Ok(())
     }

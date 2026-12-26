@@ -106,18 +106,16 @@ impl Selector {
             .serial
             .as_ref()
             .is_none_or(|wanted| candidate.serial.as_ref() == Some(wanted));
-        let bus_ok = self.bus.as_ref().is_none_or(|wanted| {
-            candidate
-                .location
-                .as_ref()
-                .is_some_and(|location| &location.bus == wanted)
-        });
-        let ports_ok = self.ports.as_ref().is_none_or(|wanted| {
-            candidate
-                .location
-                .as_ref()
-                .is_some_and(|location| &location.ports == wanted)
-        });
+        // A board at an unknown location matches no given bus or port chain.
+        let location = candidate.location.as_ref();
+        let bus_ok = self
+            .bus
+            .as_ref()
+            .is_none_or(|wanted| location.is_some_and(|location| &location.bus == wanted));
+        let ports_ok = self
+            .ports
+            .as_ref()
+            .is_none_or(|wanted| location.is_some_and(|location| &location.ports == wanted));
         serial_ok && bus_ok && ports_ok
     }
 }
@@ -452,6 +450,27 @@ mod tests {
     }
 
     #[test]
+    fn a_port_or_bus_selector_matching_several_lists_only_the_matches() {
+        let boards = [
+            board(Mode::Running, Some("A"), "1", &[2]),
+            board(Mode::Running, Some("B"), "2", &[2]),
+            board(Mode::Running, Some("C"), "2", &[3]),
+        ];
+        assert_eq!(
+            select(&boards, &by_ports(&[2])),
+            Err(SelectError::MultipleMatches(boards[..2].to_vec()))
+        );
+        let by_bus = Selector {
+            bus: Some("2".to_owned()),
+            ..Selector::default()
+        };
+        assert_eq!(
+            select(&boards, &by_bus),
+            Err(SelectError::MultipleMatches(boards[1..].to_vec()))
+        );
+    }
+
+    #[test]
     fn every_given_field_must_match() {
         let boards = [
             board(Mode::Running, Some("A"), "1", &[2]),
@@ -475,6 +494,14 @@ mod tests {
     }
 
     #[test]
+    fn a_board_at_an_unknown_location_is_still_chosen_by_serial() {
+        let mut lost = board(Mode::Running, Some("A"), "1", &[2]);
+        lost.location = None;
+        let boards = [lost, board(Mode::Running, Some("B"), "1", &[3])];
+        assert_eq!(select(&boards, &by_serial("A")), Ok(0));
+    }
+
+    #[test]
     fn a_board_at_an_unknown_location_never_matches_a_port() {
         let mut lost = board(Mode::Running, Some("A"), "1", &[2]);
         lost.location = None;
@@ -483,6 +510,59 @@ mod tests {
             select(&boards, &by_ports(&[2])),
             Err(SelectError::NoMatch(boards.to_vec()))
         );
+    }
+
+    #[test]
+    fn a_board_at_an_unknown_location_never_matches_a_bus() {
+        let mut lost = board(Mode::Running, Some("A"), "1", &[2]);
+        lost.location = None;
+        let boards = [lost];
+        let by_bus = Selector {
+            bus: Some("1".to_owned()),
+            ..Selector::default()
+        };
+        assert_eq!(
+            select(&boards, &by_bus),
+            Err(SelectError::NoMatch(boards.to_vec()))
+        );
+    }
+
+    #[test]
+    fn a_board_at_an_unknown_location_is_listed_as_such() {
+        let mut lost = board(Mode::Running, Some("A"), "1", &[2]);
+        lost.location = None;
+        assert_eq!(
+            lost.to_string(),
+            "running  2e8a:000a  serial A  port unknown"
+        );
+    }
+
+    #[test]
+    fn each_refusal_says_why_no_board_was_chosen() {
+        let boards = [
+            board(Mode::Running, Some("A"), "1", &[2]),
+            board(Mode::Running, Some("A"), "1", &[3]),
+            board(Mode::Running, Some("B"), "1", &[4]),
+        ];
+
+        assert_eq!(
+            select(&[], &Selector::default()).unwrap_err().to_string(),
+            "no board is attached"
+        );
+
+        let no_match = select(&boards, &by_serial("Z")).unwrap_err().to_string();
+        let lines: Vec<&str> = no_match.lines().collect();
+        assert_eq!(
+            lines[0],
+            "no attached board matches the given selection; attached:"
+        );
+        assert_eq!(lines.len(), 5, "all three boards are listed");
+
+        let several = select(&boards, &by_serial("A")).unwrap_err().to_string();
+        let lines: Vec<&str> = several.lines().collect();
+        assert_eq!(lines[0], "the given selection matches several boards:");
+        assert_eq!(lines.len(), 4, "only the two matching boards are listed");
+        assert_eq!(lines[3], "choose one with --serial, --port or --bus");
     }
 
     #[test]
@@ -502,9 +582,29 @@ mod tests {
     }
 
     #[test]
+    fn an_unspecified_choice_says_that_none_was_specified() {
+        let boards = [
+            board(Mode::Running, Some("A"), "1", &[2]),
+            board(Mode::Running, Some("B"), "1", &[3]),
+        ];
+        let message = select(&boards, &Selector::default())
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            message.lines().next(),
+            Some("several boards are attached and none was specified; candidates:")
+        );
+    }
+
+    #[test]
     fn a_port_chain_is_dot_separated_port_numbers() {
         assert_eq!("10.4".parse(), Ok(PortChain(vec![10, 4])));
         assert_eq!("3".parse(), Ok(PortChain(vec![3])));
+    }
+
+    #[test]
+    fn a_port_number_fills_a_whole_byte() {
+        assert_eq!("0.255".parse(), Ok(PortChain(vec![0, 255])));
     }
 
     #[test]

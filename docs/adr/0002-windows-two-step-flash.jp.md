@@ -2,8 +2,8 @@
 
 ## Status
 
-Accepted (2026-07-25) — 既定 runner としての役割は 0006 で drool に置き換え。
-flash.cmd は picotool フォールバックとして存続。
+Accepted (2026-07-25) — ADR 0006 で既定 runner を flash.cmd から drool に変更。
+flash.cmd は picotool を使う場合のフォールバックとして存続。
 
 ## Context
 
@@ -21,20 +21,21 @@ you can force reboot into BOOTSEL mode via 'picotool reboot -f -u' instead.
 
 ## Decision
 
-`flash.cmd` が「`picotool reboot -f -u`(失敗は無視)→ `picotool load -x
--t elf` を1秒間隔で最大10回リトライ」を実行し、`.cargo/config.toml` の
-runner に設定する。これにより:
+`flash.cmd` は `picotool reboot -f -u` を実行し、失敗しても処理を続ける。
+続いて `picotool load -x -t elf` を1秒間隔で最大10回リトライする。この
+`flash.cmd` を `.cargo/config.toml` の runner に設定する。これにより:
 
 - アプリ実行中 → reboot が効いて BOOTSEL 化 → load 成功
 - 既に BOOTSEL → reboot は静かに失敗 → load が即成功
 - 初回(未書き込み)→ 手動 BOOTSEL 後に同じコマンドで書き込める
 
-実装の注意: バッチからの遅延は `ping -n 2 127.0.0.1` を使う。`timeout.exe`
-は標準入力がリダイレクトされた環境(cargo runner 配下)で即時異常終了し、
-Git Bash 環境では GNU timeout に解決されて引数が非互換になる。
+実装の注意: バッチファイル内で待ち時間を設けるには `ping -n 2 127.0.0.1` を
+使う。`timeout.exe` は、標準入力がリダイレクトされた環境(cargo runner 配下)
+では直ちに異常終了する。また、Git Bash 環境では `timeout.exe` と引数の
+互換性がない GNU timeout が選択される。
 
 ## Consequences
 
-- Windows では `cargo run --release --example demo_rp2040` 一発でボタンレス書き込み。
+- runner を `./tools/flash.cmd` に向ければ、Windows では `cargo rp2040` 一発でボタンレス書き込み。
 - Linux/macOS はこの制限がないため、runner を `picotool load -f -x -t elf`
   へ差し替えれば1コマンドで済むはず(未検証、ROADMAP 参照)。
