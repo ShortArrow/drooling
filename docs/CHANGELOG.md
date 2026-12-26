@@ -17,6 +17,12 @@ under `### Breaking`.
   rebooted board left; before, it could reboot one board and overwrite
   another.
 
+### Changed
+
+- `drool` resets the PICOBOOT interface before its first command,
+  clearing state an interrupted earlier session may have left in the
+  ROM.
+
 ### Added
 
 - `drool run`, `reboot` and `flash` take `--serial`, `--port` and
