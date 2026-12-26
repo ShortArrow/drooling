@@ -18,7 +18,8 @@ pub fn may_ask(no_prompt: bool, stdin_is_terminal: bool, stderr_is_terminal: boo
 ///
 /// Anything but a number on the list — an empty line, end of input, text, a
 /// number out of range — chooses nothing: there is no default and no retry,
-/// so a stray keystroke cannot name a board.
+/// so a stray keystroke cannot name a board. Input that cannot be read is an
+/// error.
 pub fn ask(
     candidates: &[Candidate],
     input: &mut impl BufRead,

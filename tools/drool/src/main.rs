@@ -155,7 +155,7 @@ fn ask_which(candidates: &[Candidate], selector: &Selector) -> Result<usize> {
         .map(|&index| candidates[index].clone())
         .collect();
 
-    if listed.len() == candidates.len() {
+    if selector.is_empty() {
         eprintln!("Several boards are attached:");
     } else {
         eprintln!("The given selection matches several boards:");

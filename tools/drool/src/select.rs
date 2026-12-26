@@ -97,7 +97,8 @@ pub struct Selector {
 }
 
 impl Selector {
-    fn is_empty(&self) -> bool {
+    /// Whether the user named no board at all.
+    pub fn is_empty(&self) -> bool {
         self.serial.is_none() && self.bus.is_none() && self.ports.is_none()
     }
 
@@ -210,7 +211,10 @@ pub fn naming(candidate: &Candidate, attached: &[Candidate]) -> Option<String> {
         }
     }
 
-    let location = candidate.location.as_ref()?;
+    let location = candidate
+        .location
+        .as_ref()
+        .filter(|location| !location.ports.is_empty())?;
     let by_port = Selector {
         ports: Some(location.ports.clone()),
         ..Selector::default()
@@ -223,7 +227,7 @@ pub fn naming(candidate: &Candidate, attached: &[Candidate]) -> Option<String> {
         bus: Some(location.bus.clone()),
         ..by_port
     };
-    (!location.bus.contains('"') && names_it_alone(&by_port_and_bus)).then(|| {
+    (survives_double_quotes(&location.bus) && names_it_alone(&by_port_and_bus)).then(|| {
         format!(
             "--port {} --bus \"{}\"",
             location.ports_dotted(),
@@ -232,12 +236,23 @@ pub fn naming(candidate: &Candidate, attached: &[Candidate]) -> Option<String> {
     })
 }
 
-/// Whether `text` reaches a program unchanged when typed bare in a shell.
+/// Whether `text` reaches a program unchanged, and as a value rather than a
+/// flag, when typed bare in a shell.
 fn is_a_plain_word(text: &str) -> bool {
     !text.is_empty()
+        && !text.starts_with('-')
         && text
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+}
+
+/// Whether `text` reaches a program unchanged when typed between double
+/// quotes in bash, PowerShell or cmd.
+fn survives_double_quotes(text: &str) -> bool {
+    !text.is_empty()
+        && text.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '(' | ')' | '#' | '&' | '_' | '.' | '-' | ':')
+        })
 }
 
 impl std::error::Error for SelectError {}
@@ -366,9 +381,41 @@ mod tests {
 
     #[test]
     fn a_bus_that_cannot_be_quoted_does_not_name_a_board() {
+        for bus in ["o\"ne", "$one", "o`ne", "o\\ne", "%one%", "o ne", ""] {
+            let boards = [
+                board(Mode::Bootsel, None, bus, &[2]),
+                board(Mode::Bootsel, None, "two", &[2]),
+            ];
+            assert_eq!(naming(&boards[0], &boards), None, "bus {bus:?}");
+        }
+    }
+
+    #[test]
+    fn a_bus_as_windows_spells_it_can_name_a_board() {
         let boards = [
-            board(Mode::Bootsel, None, "o\"ne", &[2]),
+            board(Mode::Bootsel, None, "PCIROOT(0)#PCI(0201)#USBROOT(0)", &[2]),
             board(Mode::Bootsel, None, "two", &[2]),
+        ];
+        assert_eq!(
+            naming(&boards[0], &boards),
+            Some("--port 2 --bus \"PCIROOT(0)#PCI(0201)#USBROOT(0)\"".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_serial_that_reads_as_a_flag_does_not_name_a_board() {
+        let boards = [
+            board(Mode::Running, Some("-x"), "1", &[2]),
+            board(Mode::Running, Some("B"), "1", &[3]),
+        ];
+        assert_eq!(naming(&boards[0], &boards), Some("--port 2".to_owned()));
+    }
+
+    #[test]
+    fn an_empty_port_chain_does_not_name_a_board() {
+        let boards = [
+            board(Mode::Bootsel, None, "1", &[]),
+            board(Mode::Bootsel, None, "1", &[2]),
         ];
         assert_eq!(naming(&boards[0], &boards), None);
     }
