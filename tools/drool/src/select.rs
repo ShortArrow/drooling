@@ -228,6 +228,35 @@ pub fn origin_of(running: &Candidate) -> Result<&Location, UnknownOrigin> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_running_board_at_a_known_port_reappears_at_that_port() {
+        let running = board(Mode::Running, Some("A"), "1", &[10, 4]);
+        assert_eq!(origin_of(&running), Ok(running.location.as_ref().unwrap()));
+    }
+
+    #[test]
+    fn a_lone_running_board_at_an_unknown_port_is_not_rebooted() {
+        let running = Candidate {
+            location: None,
+            ..board(Mode::Running, Some("A"), "1", &[2])
+        };
+        assert_eq!(origin_of(&running), Err(UnknownOrigin(running.clone())));
+    }
+
+    #[test]
+    fn the_refusal_at_an_unknown_port_says_how_to_flash_anyway() {
+        let running = Candidate {
+            location: None,
+            ..board(Mode::Running, Some("A"), "1", &[2])
+        };
+        let message = UnknownOrigin(running).to_string();
+        assert!(message.contains("did not report which USB port"), "{message}");
+        assert!(
+            message.ends_with("put it in BOOTSEL mode and use `drool flash`"),
+            "{message}"
+        );
+    }
+
     fn board(mode: Mode, serial: Option<&str>, bus: &str, ports: &[u8]) -> Candidate {
         Candidate {
             mode,
