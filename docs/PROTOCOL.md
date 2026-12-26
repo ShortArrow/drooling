@@ -19,7 +19,7 @@ sequenceDiagram
     Note over F: short delay, then hands control to the boot ROM
     F--xH: USB disconnect
     R-->>H: enumerates as the BOOTSEL device
-    H->>R: exclusive access / exit XIP
+    H->>R: interface reset / exclusive access / exit XIP
     loop per 4096-byte sector run
         H->>R: erase
     end

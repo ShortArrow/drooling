@@ -56,6 +56,13 @@ async fn apply_plan(plan: &WritePlan, info: nusb::DeviceInfo, run_after: bool) -
         .context("failed to connect to the PICOBOOT device")?;
     println!("Connected to {} in BOOTSEL mode", conn.target());
 
+    // A session that ended mid-command leaves the ROM's PICOBOOT state, and
+    // possibly a stalled endpoint, behind; the next command would then fail.
+    // A refused reset is not fatal: the commands below report what is wrong.
+    if let Err(error) = conn.reset_interface().await {
+        eprintln!("warning: could not reset the PICOBOOT interface: {error}");
+    }
+
     conn.set_exclusive_access(Access::ExclusiveAndEject)
         .await
         .context("failed to claim exclusive PICOBOOT access")?;

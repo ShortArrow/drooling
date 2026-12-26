@@ -19,7 +19,7 @@ sequenceDiagram
     Note over F: 短い待機ののち boot ROM へ制御を渡す
     F--xH: USB 切断
     R-->>H: BOOTSEL デバイスとして列挙
-    H->>R: 排他アクセス / XIP 退出
+    H->>R: インターフェースのリセット / 排他アクセス / XIP 退出
     loop 4096 バイトのセクタ列ごと
         H->>R: 消去
     end
