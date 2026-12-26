@@ -9,7 +9,24 @@ under `### Breaking`.
 
 ## [Unreleased]
 
+### Fixed
+
+- `drool` no longer acts on the first board the enumeration returns.
+  With several candidates attached it lists them and stops, and `run`
+  flashes only the BOOTSEL device that appears on the USB port the
+  rebooted board left; before, it could reboot one board and overwrite
+  another.
+
+### Changed
+
+- `drool` resets the PICOBOOT interface before its first command,
+  clearing state an interrupted earlier session may have left in the
+  ROM.
+
 ### Added
+
+- `drool run`, `reboot` and `flash` take `--serial`, `--port` and
+  `--bus` to name the board to act on.
 
 - The release workflow publishes `drool` alongside `drooling` via
   Trusted Publishing whenever `tools/drool/Cargo.toml` carries a

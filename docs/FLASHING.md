@@ -21,6 +21,24 @@ device that is already sitting in BOOTSEL. `drool` also has
 `reboot [--app]` (reset only, no flashing) and `flash <ELF> [--no-run]`
 for flashing without the final restart.
 
+### More than one board
+
+With several candidate boards attached, `drool` does not pick one: it
+lists them and stops. Name the board with any of these options, which
+`run`, `reboot` and `flash` all take; every option given must match.
+
+| Option | Matches |
+| ------ | ------- |
+| `--serial <SERIAL>` | The USB serial number the board reports right now |
+| `--port <PORTS>` | The chain of hub port numbers down to the board, e.g. `10.4` |
+| `--bus <BUS>` | The USB host controller, spelled exactly as the list prints it |
+
+The boot ROM reports its own serial number, so a board's serial in
+BOOTSEL differs from the one its firmware reports; the port does not
+change. `run` follows the board it rebooted by bus and port, and flashes
+only the BOOTSEL device that appears there. As a cargo runner the option
+goes before the ELF path cargo appends: `runner = "drool run --port 10.4"`.
+
 What actually happens on the wire is in [PROTOCOL.md](PROTOCOL.md).
 
 ## Flashing with picotool instead
