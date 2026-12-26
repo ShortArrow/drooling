@@ -418,6 +418,21 @@ mod tests {
     }
 
     #[test]
+    fn an_unspecified_choice_says_that_none_was_specified() {
+        let boards = [
+            board(Mode::Running, Some("A"), "1", &[2]),
+            board(Mode::Running, Some("B"), "1", &[3]),
+        ];
+        let message = select(&boards, &Selector::default())
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            message.lines().next(),
+            Some("several boards are attached and none was specified; candidates:")
+        );
+    }
+
+    #[test]
     fn a_port_chain_is_dot_separated_port_numbers() {
         assert_eq!("10.4".parse(), Ok(PortChain(vec![10, 4])));
         assert_eq!("3".parse(), Ok(PortChain(vec![3])));

@@ -194,6 +194,16 @@ mod tests {
     }
 
     #[test]
+    fn update_interface_number_writes_b_first_interface_of_the_function_subset() {
+        // Set header (10) + configuration subset header (8), then the function
+        // subset's wLength (2) and wDescriptorType (2) precede bFirstInterface.
+        let b_first_interface = 10 + 8 + 2 + 2;
+        let patched = update_interface_number(7);
+        assert_eq!(u16_at(&patched, b_first_interface - 2), 0x02, "function subset type");
+        assert_eq!(patched[b_first_interface], 7);
+    }
+
+    #[test]
     fn update_interface_number_changes_no_other_byte() {
         for interface_num in [0, 2, 255] {
             let patched = update_interface_number(interface_num);
