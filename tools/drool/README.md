@@ -18,9 +18,28 @@ runner = "drool run"
 
 | Command | Effect |
 |---------|--------|
-| `drool run <ELF>` | Reboot the running device into BOOTSEL if needed, flash, restart |
-| `drool flash <ELF> [--no-run]` | Flash a device already in BOOTSEL |
+| `drool run <ELF> [--any-chip]` | Reboot the running device into BOOTSEL if needed, flash, restart |
+| `drool flash <ELF> [--no-run] [--any-chip]` | Flash a device already in BOOTSEL |
 | `drool reboot [--app]` | Reset only: into BOOTSEL, or with `--app` back into the application |
+
+`drool` refuses an ELF built for the other chip before erasing anything.
+An image whose first 4096 bytes hold an image definition block for an
+executable is for the chip that block names, and an Arm image with no
+block there is taken to be for RP2040; `drool` compares that with the
+chip the BOOTSEL device reports. An image whose block says anything else,
+a data image for instance, is written without the comparison.
+
+`drool` can get this wrong and refuse an image that is right for the
+board:
+
+- the block is not within 4096 bytes of the lowest flash address the ELF
+  loads, because a small segment sits well below the image proper;
+- the words of the block are not all covered by the ELF's segments;
+- the image is built to run on both chips, and so carries an RP2350 block
+  while the board is an RP2040.
+
+`drool flash --any-chip` and `drool run --any-chip` write the ELF without
+the comparison; the refusal names the option. The option also lifts the refusal of a RISC-V image with no block, which neither chip would start. It does not lift the refusal of an ELF for a machine that is neither Arm nor RISC-V.
 
 ## More than one board
 
