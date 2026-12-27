@@ -34,6 +34,10 @@ under `### Breaking`.
 - `drool run`, `reboot` and `flash` take `--serial`, `--port` and
   `--bus` to name the board to act on.
 
+- With several candidate boards and a terminal, `drool` asks which one
+  to act on by number. Without a terminal, or with `--no-prompt`, it
+  still stops, and now shows the options that name each listed board.
+
 - The release workflow publishes `drool` alongside `drooling` via
   Trusted Publishing whenever `tools/drool/Cargo.toml` carries a
   version crates.io does not have yet.

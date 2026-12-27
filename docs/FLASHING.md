@@ -23,9 +23,13 @@ for flashing without the final restart.
 
 ### More than one board
 
-With several candidate boards attached, `drool` does not pick one: it
-lists them and stops. Name the board with any of these options, which
-`run`, `reboot` and `flash` all take; every option given must match.
+With several candidate boards attached, `drool` does not pick one. Run
+from a terminal, it lists them with numbers and asks which one to act
+on; anything but a number on the list cancels. A board `run` could not
+act on (see below) is listed without a number. Run from a pipe or CI, or
+with `--no-prompt`, it lists them and stops, and shows the options that
+name each board. Name the board with any of these options, which `run`,
+`reboot` and `flash` all take; every option given must match.
 
 | Option | Matches |
 | ------ | ------- |
@@ -46,9 +50,10 @@ that appears, and stops without writing if several appear. A different
 board that shows up in BOOTSEL mode before the rebooted one does is
 flashed in its place, so leave other boards alone meanwhile, including a
 Pico without the reset interface, which `run` does not count as a
-candidate. With other candidates attached, `run`
-stops before rebooting; put the board in BOOTSEL mode with its button and
-use `drool flash`.
+candidate. With other candidates attached, `run` does not reboot it:
+asking, it lists that board without a number, and given options that
+name it, it stops. Put the board in BOOTSEL mode with its button and use
+`drool flash`.
 
 What actually happens on the wire is in [PROTOCOL.md](PROTOCOL.md).
 
