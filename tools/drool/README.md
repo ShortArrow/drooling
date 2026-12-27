@@ -23,10 +23,11 @@ runner = "drool run"
 | `drool reboot [--app]` | Reset only: into BOOTSEL, or with `--app` back into the application |
 
 `drool` refuses an ELF built for the other chip before erasing anything.
-It takes an ELF to be for RP2350 when the image carries an RP2350 image
-definition block in its first 4096 bytes, and an Arm ELF without one to
-be for RP2040, and compares that with the chip the BOOTSEL device
-reports.
+An image whose first 4096 bytes hold an image definition block for an
+executable is for the chip that block names, and an Arm image with no
+block there is taken to be for RP2040; `drool` compares that with the
+chip the BOOTSEL device reports. An image whose block says anything else,
+a data image for instance, is written without the comparison.
 
 ## More than one board
 

@@ -43,8 +43,8 @@ pub const ERASED_BYTE: u8 = 0xFF;
 /// command. Both `erase` and `write` are sorted by ascending address.
 #[derive(Debug, PartialEq, Eq)]
 pub struct WritePlan {
-    /// The chip the image says it runs on.
-    pub built_for: Chip,
+    /// The chip the image says it runs on, or `None` when it does not say.
+    pub built_for: Option<Chip>,
     /// Sectors to erase, as `(address, length)`, sorted and coalesced.
     pub erase: Vec<(u32, u32)>,
     /// Page-aligned data to write, as `(address, data)`, sorted by address.
@@ -87,15 +87,17 @@ impl std::fmt::Display for Chip {
     }
 }
 
-/// Refuses an image built for `image` when the board is a `board`.
-pub fn refuse_another_chip(image: Chip, board: Chip) -> Result<()> {
-    if image != board {
-        bail!(
+/// Refuses an image built for another chip than `board`. An image that does
+/// not say which chip it is for (`None`) is accepted by either.
+pub fn refuse_another_chip(image: Option<Chip>, board: Chip) -> Result<()> {
+    match image {
+        Some(image) if image != board => bail!(
             "this ELF is built for {image}, but the board is an {board}; \
-             nothing was erased or written"
-        );
+             nothing was erased or written (an Arm image without an image \
+             definition block is taken to be for RP2040)"
+        ),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// How far into an image the boot ROM looks for an image definition.
@@ -104,17 +106,27 @@ const DEFINITION_WINDOW: u32 = 4096;
 const BLOCK_MARKER_START: u32 = 0xffff_ded3;
 /// Low half of an image type item: the item type and its one-word length.
 const IMAGE_TYPE_ITEM: u32 = 0x0142;
+/// The bits of an image type item's flags that say what kind of image it is.
+const IMAGE_TYPE_KIND_MASK: u32 = 0x000f;
+const IMAGE_TYPE_KIND_EXE: u32 = 0x0001;
 /// The bits of an image type item's flags that name the chip.
 const IMAGE_TYPE_CHIP_MASK: u32 = 0x7000;
+const IMAGE_TYPE_CHIP_RP2040: u32 = 0x0000;
 const IMAGE_TYPE_CHIP_RP2350: u32 = 0x1000;
 
-/// Which chip the image mapped in `bytes`, from an ELF for `machine`, runs on.
+/// Which chip the image mapped in `bytes`, from an ELF for `machine`, runs
+/// on, or `None` when the image does not say.
 ///
-/// An RP2350 image says so in an image definition block within its first
-/// [`DEFINITION_WINDOW`] bytes: the RP2350 boot ROM does not start an image
-/// without one. An RP2040 image carries none, so an Arm image without the
-/// block is taken to be for RP2040, the only chip that would start it.
-fn built_for(machine: u16, bytes: &BTreeMap<u32, u8>) -> Result<Chip> {
+/// Only positive evidence names a chip, so that an image drool does not
+/// understand is never refused for it:
+///
+/// - a block in the image's first [`DEFINITION_WINDOW`] bytes that starts
+///   with an image type item for an executable names the chip in that item;
+/// - an Arm image with no block there at all is for RP2040: the RP2350 boot
+///   ROM does not start an image without one;
+/// - a block that starts otherwise, a data image or a chip value drool does
+///   not know leaves the chip unknown.
+fn built_for(machine: u16, bytes: &BTreeMap<u32, u8>) -> Result<Option<Chip>> {
     if machine != object::elf::EM_ARM && machine != object::elf::EM_RISCV {
         bail!(
             "the ELF is for a machine that is neither Arm nor RISC-V \
@@ -122,19 +134,30 @@ fn built_for(machine: u16, bytes: &BTreeMap<u32, u8>) -> Result<Chip> {
         );
     }
 
-    match defined_chip(bytes) {
-        Some(chip) => Ok(chip),
-        None if machine == object::elf::EM_ARM => Ok(Chip::Rp2040),
-        None => bail!(
+    let Some(item) = first_block_item(bytes) else {
+        if machine == object::elf::EM_ARM {
+            return Ok(Some(Chip::Rp2040));
+        }
+        bail!(
             "the RISC-V ELF has no image definition block in its first \
              {DEFINITION_WINDOW} bytes, so neither RP2040 nor RP2350 can run it"
-        ),
+        );
+    };
+
+    let flags = item >> 16;
+    if item & 0xffff != IMAGE_TYPE_ITEM || flags & IMAGE_TYPE_KIND_MASK != IMAGE_TYPE_KIND_EXE {
+        return Ok(None);
     }
+    Ok(match flags & IMAGE_TYPE_CHIP_MASK {
+        IMAGE_TYPE_CHIP_RP2040 => Some(Chip::Rp2040),
+        IMAGE_TYPE_CHIP_RP2350 => Some(Chip::Rp2350),
+        _ => None,
+    })
 }
 
-/// The chip named by the first image definition in the image's first
-/// [`DEFINITION_WINDOW`] bytes, if there is one.
-fn defined_chip(bytes: &BTreeMap<u32, u8>) -> Option<Chip> {
+/// The first item of the first block in the image's first
+/// [`DEFINITION_WINDOW`] bytes, if a block starts there.
+fn first_block_item(bytes: &BTreeMap<u32, u8>) -> Option<u32> {
     let start = *bytes.keys().next()?;
     let word = |addr: u32| -> Option<u32> {
         let mut le = [0u8; 4];
@@ -144,15 +167,11 @@ fn defined_chip(bytes: &BTreeMap<u32, u8>) -> Option<Chip> {
         Some(u32::from_le_bytes(le))
     };
 
-    (start..start.saturating_add(DEFINITION_WINDOW))
+    let first_word = start - (start % 4);
+    (first_word..start.saturating_add(DEFINITION_WINDOW))
         .step_by(4)
-        .filter(|&addr| word(addr) == Some(BLOCK_MARKER_START))
-        .filter_map(|addr| word(addr.checked_add(4)?))
-        .find(|item| item & 0xffff == IMAGE_TYPE_ITEM)
-        .map(|item| match (item >> 16) & IMAGE_TYPE_CHIP_MASK {
-            IMAGE_TYPE_CHIP_RP2350 => Chip::Rp2350,
-            _ => Chip::Rp2040,
-        })
+        .find(|&addr| word(addr) == Some(BLOCK_MARKER_START))
+        .and_then(|addr| word(addr.checked_add(4)?))
 }
 
 /// Places every flash-resident segment byte at its absolute address.
@@ -364,7 +383,7 @@ mod tests {
 
         let plan = write_plan(&elf).expect("the segment lies in flash");
 
-        assert_eq!(plan.built_for, Chip::Rp2040);
+        assert_eq!(plan.built_for, Some(Chip::Rp2040));
     }
 
     #[test]
@@ -375,7 +394,7 @@ mod tests {
 
             let plan = write_plan(&elf).expect("the segment lies in flash");
 
-            assert_eq!(plan.built_for, Chip::Rp2350, "flags {flags:#06x}");
+            assert_eq!(plan.built_for, Some(Chip::Rp2350), "flags {flags:#06x}");
         }
     }
 
@@ -386,7 +405,7 @@ mod tests {
 
         let plan = write_plan(&elf).expect("the segment lies in flash");
 
-        assert_eq!(plan.built_for, Chip::Rp2040);
+        assert_eq!(plan.built_for, Some(Chip::Rp2040));
     }
 
     #[test]
@@ -397,7 +416,7 @@ mod tests {
 
         let plan = write_plan(&elf).expect("the segment lies in flash");
 
-        assert_eq!(plan.built_for, Chip::Rp2350);
+        assert_eq!(plan.built_for, Some(Chip::Rp2350));
     }
 
     #[test]
@@ -407,20 +426,53 @@ mod tests {
 
         let plan = write_plan(&elf).expect("the segment lies in flash");
 
-        assert_eq!(plan.built_for, Chip::Rp2040);
+        assert_eq!(plan.built_for, Some(Chip::Rp2040));
     }
 
     #[test]
-    fn given_a_block_that_is_not_an_image_definition_when_planned_then_it_names_no_chip() {
-        // A block whose first item is not an image type item, with the bit
-        // an image type item would use for RP2350 set in its upper half.
+    fn given_a_block_that_does_not_start_with_an_image_type_when_planned_then_the_chip_is_unknown() {
+        // A block whose first item is not an image type item, with the bits
+        // an image type item would use for "executable for RP2350" set in
+        // its upper half.
         let mut image = image_with_definition(512, 0x100, EXE_FOR_RP2350_ARM);
-        image[0x104..0x108].copy_from_slice(&0x1000_010au32.to_le_bytes());
+        image[0x104..0x108].copy_from_slice(&0x1001_010au32.to_le_bytes());
         let elf = elf_with_segments(&[(0x1000_0000, &image)]);
 
         let plan = write_plan(&elf).expect("the segment lies in flash");
 
-        assert_eq!(plan.built_for, Chip::Rp2040);
+        assert_eq!(plan.built_for, None);
+    }
+
+    #[test]
+    fn given_an_image_definition_that_is_not_an_executable_when_planned_then_the_chip_is_unknown() {
+        const DATA: u16 = 0x0002;
+        const INVALID: u16 = 0x0000;
+        const EXE_FOR_A_RESERVED_CHIP: u16 = 0x2001;
+        for flags in [DATA, INVALID, EXE_FOR_A_RESERVED_CHIP] {
+            let image = image_with_definition(512, 0x100, flags);
+            let elf = elf_with_segments(&[(0x1000_0000, &image)]);
+
+            let plan = write_plan(&elf).expect("the segment lies in flash");
+
+            assert_eq!(plan.built_for, None, "flags {flags:#06x}");
+        }
+    }
+
+    #[test]
+    fn given_an_image_that_starts_between_word_boundaries_when_planned_then_its_definition_is_still_found(
+    ) {
+        let image = image_with_definition(512, 0x100, EXE_FOR_RP2350_ARM);
+        let elf = elf_with_segments(&[(0x1000_0002, &image[2..])]);
+
+        let plan = write_plan(&elf).expect("the segment lies in flash");
+
+        assert_eq!(plan.built_for, Some(Chip::Rp2350));
+    }
+
+    #[test]
+    fn given_an_image_whose_chip_is_unknown_when_checked_then_any_board_accepts_it() {
+        assert!(refuse_another_chip(None, Chip::Rp2040).is_ok());
+        assert!(refuse_another_chip(None, Chip::Rp2350).is_ok());
     }
 
     #[test]
@@ -451,15 +503,15 @@ mod tests {
 
     #[test]
     fn given_an_image_built_for_the_board_when_checked_then_it_is_accepted() {
-        assert!(refuse_another_chip(Chip::Rp2040, Chip::Rp2040).is_ok());
-        assert!(refuse_another_chip(Chip::Rp2350, Chip::Rp2350).is_ok());
+        assert!(refuse_another_chip(Some(Chip::Rp2040), Chip::Rp2040).is_ok());
+        assert!(refuse_another_chip(Some(Chip::Rp2350), Chip::Rp2350).is_ok());
     }
 
     #[test]
     fn given_an_image_built_for_the_other_chip_when_checked_then_it_is_refused_and_says_nothing_was_written(
     ) {
         for (image, board) in [(Chip::Rp2040, Chip::Rp2350), (Chip::Rp2350, Chip::Rp2040)] {
-            let err = refuse_another_chip(image, board).expect_err("the chips differ");
+            let err = refuse_another_chip(Some(image), board).expect_err("the chips differ");
 
             let message = err.to_string();
             assert!(
