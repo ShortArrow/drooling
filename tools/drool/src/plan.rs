@@ -43,8 +43,8 @@ pub const ERASED_BYTE: u8 = 0xFF;
 /// command. Both `erase` and `write` are sorted by ascending address.
 #[derive(Debug, PartialEq, Eq)]
 pub struct WritePlan {
-    /// The chip the image says it runs on, or `None` when it does not say.
-    pub built_for: Option<Chip>,
+    /// What the image says about the chip it runs on.
+    pub built_for: BuiltFor,
     /// Sectors to erase, as `(address, length)`, sorted and coalesced.
     pub erase: Vec<(u32, u32)>,
     /// Page-aligned data to write, as `(address, data)`, sorted by address.
@@ -71,6 +71,17 @@ pub fn write_plan(elf: &[u8]) -> Result<WritePlan> {
     })
 }
 
+/// What an image says about the chip it runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuiltFor {
+    /// It is for this chip.
+    Chip(Chip),
+    /// Neither chip would start it.
+    NeitherChip,
+    /// It does not say, or says it in a way drool does not understand.
+    Unknown,
+}
+
 /// The two chips drool flashes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Chip {
@@ -88,16 +99,30 @@ impl std::fmt::Display for Chip {
 }
 
 /// Refuses an image built for another chip than `board`. An image that does
-/// not say which chip it is for (`None`) is accepted by either.
-pub fn refuse_another_chip(image: Option<Chip>, board: Chip) -> Result<()> {
+/// not say which chip it is for is accepted by either, and with `any_chip`
+/// every image is.
+pub fn refuse_another_chip(image: BuiltFor, board: Chip, any_chip: bool) -> Result<()> {
+    if any_chip {
+        return Ok(());
+    }
     match image {
-        Some(image) if image != board => bail!(
+        BuiltFor::Chip(image) if image != board => bail!(
             "this ELF is built for {image}, but the board is an {board}; \
-             nothing was erased or written"
+             nothing was erased or written. If the image is right for this \
+             board, pass {ANY_CHIP_FLAG} to write it anyway"
+        ),
+        BuiltFor::NeitherChip => bail!(
+            "this RISC-V ELF has no image definition block in its first \
+             {DEFINITION_WINDOW} bytes, so neither RP2040 nor RP2350 would \
+             start it; nothing was erased or written. If the image is right \
+             for this board, pass {ANY_CHIP_FLAG} to write it anyway"
         ),
         _ => Ok(()),
     }
 }
+
+/// The option that turns [`refuse_another_chip`] off, as typed.
+pub const ANY_CHIP_FLAG: &str = "--any-chip";
 
 /// How far into an image the boot ROM looks for an image definition.
 const DEFINITION_WINDOW: u32 = 4096;
@@ -114,7 +139,7 @@ const IMAGE_TYPE_CHIP_RP2040: u32 = 0x0000;
 const IMAGE_TYPE_CHIP_RP2350: u32 = 0x1000;
 
 /// Which chip the image mapped in `bytes`, from an ELF for `machine`, runs
-/// on, or `None` when the image does not say.
+/// on.
 ///
 /// Only positive evidence names a chip, so that an image drool does not
 /// understand is never refused for it:
@@ -124,8 +149,10 @@ const IMAGE_TYPE_CHIP_RP2350: u32 = 0x1000;
 /// - an Arm image with no block there at all is for RP2040: the RP2350 boot
 ///   ROM does not start an image without one;
 /// - a block that starts otherwise, a data image or a chip value drool does
-///   not know leaves the chip unknown.
-fn built_for(machine: u16, bytes: &BTreeMap<u32, u8>) -> Result<Option<Chip>> {
+///   not know leaves the chip unknown;
+/// - a RISC-V image with no block is for neither chip: RP2040 has no RISC-V
+///   core.
+fn built_for(machine: u16, bytes: &BTreeMap<u32, u8>) -> Result<BuiltFor> {
     if machine != object::elf::EM_ARM && machine != object::elf::EM_RISCV {
         bail!(
             "the ELF is for a machine that is neither Arm nor RISC-V \
@@ -135,22 +162,19 @@ fn built_for(machine: u16, bytes: &BTreeMap<u32, u8>) -> Result<Option<Chip>> {
 
     let Some(item) = first_block_item(bytes) else {
         if machine == object::elf::EM_ARM {
-            return Ok(Some(Chip::Rp2040));
+            return Ok(BuiltFor::Chip(Chip::Rp2040));
         }
-        bail!(
-            "the RISC-V ELF has no image definition block in its first \
-             {DEFINITION_WINDOW} bytes, so neither RP2040 nor RP2350 can run it"
-        );
+        return Ok(BuiltFor::NeitherChip);
     };
 
     let flags = item >> 16;
     if item & 0xffff != IMAGE_TYPE_ITEM || flags & IMAGE_TYPE_KIND_MASK != IMAGE_TYPE_KIND_EXE {
-        return Ok(None);
+        return Ok(BuiltFor::Unknown);
     }
     Ok(match flags & IMAGE_TYPE_CHIP_MASK {
-        IMAGE_TYPE_CHIP_RP2040 => Some(Chip::Rp2040),
-        IMAGE_TYPE_CHIP_RP2350 => Some(Chip::Rp2350),
-        _ => None,
+        IMAGE_TYPE_CHIP_RP2040 => BuiltFor::Chip(Chip::Rp2040),
+        IMAGE_TYPE_CHIP_RP2350 => BuiltFor::Chip(Chip::Rp2350),
+        _ => BuiltFor::Unknown,
     })
 }
 
@@ -382,7 +406,7 @@ mod tests {
 
         let plan = write_plan(&elf).expect("the segment lies in flash");
 
-        assert_eq!(plan.built_for, Some(Chip::Rp2040));
+        assert_eq!(plan.built_for, BuiltFor::Chip(Chip::Rp2040));
     }
 
     #[test]
@@ -393,7 +417,7 @@ mod tests {
 
             let plan = write_plan(&elf).expect("the segment lies in flash");
 
-            assert_eq!(plan.built_for, Some(Chip::Rp2350), "flags {flags:#06x}");
+            assert_eq!(plan.built_for, BuiltFor::Chip(Chip::Rp2350), "flags {flags:#06x}");
         }
     }
 
@@ -404,7 +428,7 @@ mod tests {
 
         let plan = write_plan(&elf).expect("the segment lies in flash");
 
-        assert_eq!(plan.built_for, Some(Chip::Rp2040));
+        assert_eq!(plan.built_for, BuiltFor::Chip(Chip::Rp2040));
     }
 
     #[test]
@@ -415,7 +439,7 @@ mod tests {
 
         let plan = write_plan(&elf).expect("the segment lies in flash");
 
-        assert_eq!(plan.built_for, Some(Chip::Rp2350));
+        assert_eq!(plan.built_for, BuiltFor::Chip(Chip::Rp2350));
     }
 
     #[test]
@@ -425,7 +449,7 @@ mod tests {
 
         let plan = write_plan(&elf).expect("the segment lies in flash");
 
-        assert_eq!(plan.built_for, Some(Chip::Rp2040));
+        assert_eq!(plan.built_for, BuiltFor::Chip(Chip::Rp2040));
     }
 
     #[test]
@@ -439,7 +463,7 @@ mod tests {
 
         let plan = write_plan(&elf).expect("the segment lies in flash");
 
-        assert_eq!(plan.built_for, None);
+        assert_eq!(plan.built_for, BuiltFor::Unknown);
     }
 
     #[test]
@@ -453,7 +477,7 @@ mod tests {
 
             let plan = write_plan(&elf).expect("the segment lies in flash");
 
-            assert_eq!(plan.built_for, None, "flags {flags:#06x}");
+            assert_eq!(plan.built_for, BuiltFor::Unknown, "flags {flags:#06x}");
         }
     }
 
@@ -465,13 +489,13 @@ mod tests {
 
         let plan = write_plan(&elf).expect("the segment lies in flash");
 
-        assert_eq!(plan.built_for, Some(Chip::Rp2350));
+        assert_eq!(plan.built_for, BuiltFor::Chip(Chip::Rp2350));
     }
 
     #[test]
     fn given_an_image_whose_chip_is_unknown_when_checked_then_any_board_accepts_it() {
-        assert!(refuse_another_chip(None, Chip::Rp2040).is_ok());
-        assert!(refuse_another_chip(None, Chip::Rp2350).is_ok());
+        assert!(refuse_another_chip(BuiltFor::Unknown, Chip::Rp2040, false).is_ok());
+        assert!(refuse_another_chip(BuiltFor::Unknown, Chip::Rp2350, false).is_ok());
     }
 
     #[test]
@@ -488,29 +512,68 @@ mod tests {
     }
 
     #[test]
-    fn given_a_riscv_elf_without_an_image_definition_when_planned_then_it_is_refused() {
+    fn given_a_riscv_elf_without_an_image_definition_when_planned_then_it_is_built_for_neither_chip(
+    ) {
         let elf = for_machine(elf_with_segments(&[(0x1000_0000, &[0x11; 256])]), EM_RISCV);
 
-        let err = write_plan(&elf).expect_err("RP2040 has no RISC-V core");
+        let plan = write_plan(&elf).expect("the segment lies in flash");
 
-        let message = format!("{err:#}");
-        assert!(
-            message.contains("image definition"),
-            "error should say what is missing, got: {message}"
-        );
+        assert_eq!(plan.built_for, BuiltFor::NeitherChip);
+    }
+
+    #[test]
+    fn given_an_image_built_for_neither_chip_when_checked_then_every_board_refuses_it() {
+        for board in [Chip::Rp2040, Chip::Rp2350] {
+            let err = refuse_another_chip(BuiltFor::NeitherChip, board, false)
+                .expect_err("neither chip starts it");
+
+            let message = err.to_string();
+            assert!(message.contains("image definition"), "says what is missing: {message}");
+            assert!(
+                message.contains("nothing was erased or written"),
+                "says the board is untouched: {message}"
+            );
+            assert!(message.contains("--any-chip"), "names the way past it: {message}");
+        }
+    }
+
+    #[test]
+    fn given_an_image_built_for_the_other_chip_when_checked_then_the_refusal_names_the_flag_that_writes_it_anyway(
+    ) {
+        let err = refuse_another_chip(BuiltFor::Chip(Chip::Rp2040), Chip::Rp2350, false)
+            .expect_err("the chips differ");
+
+        assert!(err.to_string().contains("--any-chip"), "{err}");
+    }
+
+    #[test]
+    fn given_the_user_asked_for_any_chip_when_checked_then_no_image_is_refused() {
+        for image in [
+            BuiltFor::Chip(Chip::Rp2040),
+            BuiltFor::Chip(Chip::Rp2350),
+            BuiltFor::NeitherChip,
+            BuiltFor::Unknown,
+        ] {
+            for board in [Chip::Rp2040, Chip::Rp2350] {
+                assert!(
+                    refuse_another_chip(image, board, true).is_ok(),
+                    "{image:?} on {board}"
+                );
+            }
+        }
     }
 
     #[test]
     fn given_an_image_built_for_the_board_when_checked_then_it_is_accepted() {
-        assert!(refuse_another_chip(Some(Chip::Rp2040), Chip::Rp2040).is_ok());
-        assert!(refuse_another_chip(Some(Chip::Rp2350), Chip::Rp2350).is_ok());
+        assert!(refuse_another_chip(BuiltFor::Chip(Chip::Rp2040), Chip::Rp2040, false).is_ok());
+        assert!(refuse_another_chip(BuiltFor::Chip(Chip::Rp2350), Chip::Rp2350, false).is_ok());
     }
 
     #[test]
     fn given_an_image_built_for_the_other_chip_when_checked_then_it_is_refused_and_says_nothing_was_written(
     ) {
         for (image, board) in [(Chip::Rp2040, Chip::Rp2350), (Chip::Rp2350, Chip::Rp2040)] {
-            let err = refuse_another_chip(Some(image), board).expect_err("the chips differ");
+            let err = refuse_another_chip(BuiltFor::Chip(image), board, false).expect_err("the chips differ");
 
             let message = err.to_string();
             assert!(
