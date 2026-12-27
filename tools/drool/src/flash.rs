@@ -232,4 +232,159 @@ mod tests {
 
         println!("enumerated {} PICOBOOT device(s)", devices.len());
     }
+
+    use crate::plan::{BuiltFor, ANY_CHIP_FLAG};
+
+    /// A BOOTSEL device that records the calls made on it and keeps what is
+    /// written, so a read returns it.
+    struct Recorded {
+        target: Target,
+        calls: Vec<String>,
+        flash: Vec<(u32, Vec<u8>)>,
+    }
+
+    impl Recorded {
+        fn reporting(target: Target) -> Self {
+            Recorded {
+                target,
+                calls: Vec::new(),
+                flash: Vec::new(),
+            }
+        }
+    }
+
+    impl Session for Recorded {
+        fn target(&mut self) -> Target {
+            self.target.clone()
+        }
+
+        async fn reset_interface(&mut self) -> Result<()> {
+            self.calls.push("reset interface".to_owned());
+            Ok(())
+        }
+
+        async fn claim_exclusive_access(&mut self) -> Result<()> {
+            self.calls.push("claim exclusive access".to_owned());
+            Ok(())
+        }
+
+        async fn exit_xip(&mut self) -> Result<()> {
+            self.calls.push("exit xip".to_owned());
+            Ok(())
+        }
+
+        async fn erase(&mut self, addr: u32, len: u32) -> Result<()> {
+            self.calls.push(format!("erase {addr:#x}+{len:#x}"));
+            Ok(())
+        }
+
+        async fn write(&mut self, addr: u32, data: &[u8]) -> Result<()> {
+            self.calls.push(format!("write {addr:#x}+{:#x}", data.len()));
+            self.flash.push((addr, data.to_vec()));
+            Ok(())
+        }
+
+        async fn read(&mut self, addr: u32, len: u32) -> Result<Vec<u8>> {
+            self.calls.push(format!("read {addr:#x}+{len:#x}"));
+            let (_, data) = self
+                .flash
+                .iter()
+                .find(|(written_at, _)| *written_at == addr)
+                .expect("only what was written is read back");
+            Ok(data[..len as usize].to_vec())
+        }
+
+        async fn reboot(&mut self, _delay: Duration) -> Result<()> {
+            self.calls.push("reboot".to_owned());
+            Ok(())
+        }
+    }
+
+    fn one_page_built_for(built_for: BuiltFor) -> WritePlan {
+        WritePlan {
+            built_for,
+            erase: vec![(0x1000_0000, 0x1000)],
+            write: vec![(0x1000_0000, vec![0xa5; PAGE_SIZE as usize])],
+        }
+    }
+
+    fn applied(
+        device: &mut Recorded,
+        plan: &WritePlan,
+        run_after: bool,
+        any_chip: bool,
+    ) -> Result<()> {
+        runtime()
+            .expect("the flash runtime builds")
+            .block_on(apply_over(device, plan, run_after, any_chip))
+    }
+
+    #[test]
+    fn given_an_elf_for_the_other_chip_when_flashed_then_no_call_reaches_the_device() {
+        let mut board = Recorded::reporting(Target::Rp2040);
+        let plan = one_page_built_for(BuiltFor::Chip(Chip::Rp2350));
+
+        let error = applied(&mut board, &plan, true, false).expect_err("the image is refused");
+
+        assert_eq!(board.calls, [] as [&str; 0]);
+        let message = error.to_string();
+        assert!(message.contains("RP2350") && message.contains("RP2040"), "{message}");
+        assert!(message.contains(ANY_CHIP_FLAG), "{message}");
+    }
+
+    #[test]
+    fn given_an_elf_for_the_other_chip_and_any_chip_when_flashed_then_it_is_written() {
+        let mut board = Recorded::reporting(Target::Rp2040);
+        let plan = one_page_built_for(BuiltFor::Chip(Chip::Rp2350));
+
+        applied(&mut board, &plan, true, true).expect("the flag lifts the refusal");
+
+        assert!(board.calls.iter().any(|call| call.starts_with("erase")), "{:?}", board.calls);
+        assert!(board.calls.iter().any(|call| call.starts_with("write")), "{:?}", board.calls);
+    }
+
+    #[test]
+    fn given_a_device_that_is_neither_chip_when_flashed_then_no_call_reaches_it() {
+        let mut board = Recorded::reporting(Target::Custom {
+            vid: 0x1234,
+            pid: 0x5678,
+        });
+        let plan = one_page_built_for(BuiltFor::Unknown);
+
+        let error = applied(&mut board, &plan, true, true).expect_err("the device is refused");
+
+        assert_eq!(board.calls, [] as [&str; 0]);
+        assert!(error.to_string().contains("1234:5678"), "{error}");
+    }
+
+    #[test]
+    fn given_an_elf_for_this_chip_when_flashed_then_the_session_runs_in_order() {
+        let mut board = Recorded::reporting(Target::Rp2350);
+        let plan = one_page_built_for(BuiltFor::Chip(Chip::Rp2350));
+
+        applied(&mut board, &plan, true, false).expect("the image is written");
+
+        assert_eq!(
+            board.calls,
+            [
+                "reset interface",
+                "claim exclusive access",
+                "exit xip",
+                "erase 0x10000000+0x1000",
+                "write 0x10000000+0x100",
+                "read 0x10000000+0x100",
+                "reboot",
+            ]
+        );
+    }
+
+    #[test]
+    fn given_no_run_when_flashed_then_the_device_is_not_rebooted() {
+        let mut board = Recorded::reporting(Target::Rp2040);
+        let plan = one_page_built_for(BuiltFor::Chip(Chip::Rp2040));
+
+        applied(&mut board, &plan, false, false).expect("the image is written");
+
+        assert_eq!(board.calls.last().map(String::as_str), Some("read 0x10000000+0x100"));
+    }
 }
