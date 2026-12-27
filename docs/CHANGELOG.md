@@ -22,6 +22,8 @@ under `### Breaking`.
   the application" for a board that cannot run it. It now compares the
   ELF with the chip the BOOTSEL device reports and stops before erasing.
   An ELF for a machine that is neither Arm nor RISC-V is refused as well.
+  An image that does not say which chip it is for, a data image for
+  instance, is written without the comparison.
 
 ### Changed
 

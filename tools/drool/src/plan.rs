@@ -93,8 +93,7 @@ pub fn refuse_another_chip(image: Option<Chip>, board: Chip) -> Result<()> {
     match image {
         Some(image) if image != board => bail!(
             "this ELF is built for {image}, but the board is an {board}; \
-             nothing was erased or written (an Arm image without an image \
-             definition block is taken to be for RP2040)"
+             nothing was erased or written"
         ),
         _ => Ok(()),
     }
