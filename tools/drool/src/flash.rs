@@ -44,10 +44,7 @@ pub fn flash_elf(path: &Path, info: nusb::DeviceInfo, run_after: bool, any_chip:
     rt.block_on(apply_plan(&plan, info, run_after, any_chip))
 }
 
-/// Runs the whole PICOBOOT session on one connection.
-///
-/// Erase, write, verify and reboot share a single [`Connection`], whose
-/// exclusive access and post-XIP state must persist across all of them.
+/// Opens the BOOTSEL device `info` and applies `plan` to it.
 async fn apply_plan(plan: &WritePlan, info: nusb::DeviceInfo, run_after: bool, any_chip: bool) -> Result<()> {
     let mut picoboot = Picoboot::new(info)
         .await
@@ -57,6 +54,77 @@ async fn apply_plan(plan: &WritePlan, info: nusb::DeviceInfo, run_after: bool, a
         .connect()
         .await
         .context("failed to connect to the PICOBOOT device")?;
+
+    apply_over(conn, plan, run_after, any_chip).await
+}
+
+/// The PICOBOOT calls a flash session makes on a connected BOOTSEL device.
+///
+/// [`apply_over`] reaches the device only through these, so the order of the
+/// calls can be held by tests that have no device.
+trait Session {
+    /// The chip family the connected device reports.
+    fn target(&mut self) -> Target;
+    /// Clears PICOBOOT state an interrupted earlier session may have left.
+    async fn reset_interface(&mut self) -> Result<()>;
+    /// Claims the flash for this session and ejects the mass-storage drive.
+    async fn claim_exclusive_access(&mut self) -> Result<()>;
+    /// Leaves execute-in-place mode, which RP2040 needs before flash access.
+    async fn exit_xip(&mut self) -> Result<()>;
+    /// Erases `len` bytes of flash at `addr`.
+    async fn erase(&mut self, addr: u32, len: u32) -> Result<()>;
+    /// Writes `data` to flash at `addr`.
+    async fn write(&mut self, addr: u32, data: &[u8]) -> Result<()>;
+    /// Reads `len` bytes of flash at `addr`.
+    async fn read(&mut self, addr: u32, len: u32) -> Result<Vec<u8>>;
+    /// Reboots the device into the application after `delay`.
+    async fn reboot(&mut self, delay: Duration) -> Result<()>;
+}
+
+impl Session for Connection {
+    fn target(&mut self) -> Target {
+        Connection::target(self).clone()
+    }
+
+    async fn reset_interface(&mut self) -> Result<()> {
+        Ok(Connection::reset_interface(self).await?)
+    }
+
+    async fn claim_exclusive_access(&mut self) -> Result<()> {
+        Ok(self.set_exclusive_access(Access::ExclusiveAndEject).await?)
+    }
+
+    async fn exit_xip(&mut self) -> Result<()> {
+        Ok(Connection::exit_xip(self).await?)
+    }
+
+    async fn erase(&mut self, addr: u32, len: u32) -> Result<()> {
+        Ok(self.flash_erase(addr, len).await?)
+    }
+
+    async fn write(&mut self, addr: u32, data: &[u8]) -> Result<()> {
+        Ok(self.flash_write(addr, data).await?)
+    }
+
+    async fn read(&mut self, addr: u32, len: u32) -> Result<Vec<u8>> {
+        Ok(self.flash_read(addr, len).await?)
+    }
+
+    async fn reboot(&mut self, delay: Duration) -> Result<()> {
+        Ok(Connection::reboot(self, delay).await?)
+    }
+}
+
+/// Runs the whole PICOBOOT session on one connection.
+///
+/// Erase, write, verify and reboot share a single session, whose exclusive
+/// access and post-XIP state must persist across all of them.
+async fn apply_over(
+    conn: &mut impl Session,
+    plan: &WritePlan,
+    run_after: bool,
+    any_chip: bool,
+) -> Result<()> {
     println!("Connected to {} in BOOTSEL mode", conn.target());
 
     let board = match conn.target() {
@@ -76,7 +144,7 @@ async fn apply_plan(plan: &WritePlan, info: nusb::DeviceInfo, run_after: bool, a
         eprintln!("warning: could not reset the PICOBOOT interface: {error}");
     }
 
-    conn.set_exclusive_access(Access::ExclusiveAndEject)
+    conn.claim_exclusive_access()
         .await
         .context("failed to claim exclusive PICOBOOT access")?;
 
@@ -87,14 +155,14 @@ async fn apply_plan(plan: &WritePlan, info: nusb::DeviceInfo, run_after: bool, a
 
     for (addr, len) in &plan.erase {
         println!("Erasing {len:#x} bytes at {addr:#010x}...");
-        conn.flash_erase(*addr, *len)
+        conn.erase(*addr, *len)
             .await
             .with_context(|| format!("failed to erase {len:#x} bytes at {addr:#010x}"))?;
     }
 
     let mut written = 0usize;
     for (addr, data) in &plan.write {
-        conn.flash_write(*addr, data)
+        conn.write(*addr, data)
             .await
             .with_context(|| format!("failed to write {} bytes at {:#010x}", data.len(), addr))?;
         written += data.len();
@@ -120,14 +188,14 @@ async fn apply_plan(plan: &WritePlan, info: nusb::DeviceInfo, run_after: bool, a
 ///
 /// A spot check, not a full verify: it catches a device that acknowledged the
 /// writes without committing them, at the cost of one extra transfer.
-async fn verify_first_page(conn: &mut Connection, plan: &WritePlan) -> Result<()> {
+async fn verify_first_page(conn: &mut impl Session, plan: &WritePlan) -> Result<()> {
     let Some((addr, data)) = plan.write.first() else {
         return Ok(());
     };
     let len = data.len().min(PAGE_SIZE as usize);
 
     let read_back = conn
-        .flash_read(*addr, len as u32)
+        .read(*addr, len as u32)
         .await
         .with_context(|| format!("failed to read back {len} bytes at {addr:#010x}"))?;
 
@@ -140,7 +208,6 @@ async fn verify_first_page(conn: &mut Connection, plan: &WritePlan) -> Result<()
     println!("Verified {len} bytes at {addr:#010x}");
     Ok(())
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
