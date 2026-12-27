@@ -320,6 +320,23 @@ impl fmt::Display for UnknownOrigin {
 
 impl std::error::Error for UnknownOrigin {}
 
+impl UnknownOrigin {
+    /// The refusal for a line that already shows the board.
+    pub const IN_BRIEF: &'static str = "its USB port is unknown, so `run` cannot tell it apart \
+         after the reboot; put it in BOOTSEL mode and use `drool flash`";
+}
+
+/// The refusal `run` would give for `candidate` once it was chosen among
+/// `attached` candidates, or `None` when `run` can act on it.
+///
+/// A board already in BOOTSEL mode is not rebooted, so it is never refused.
+pub fn unfollowable(candidate: &Candidate, attached: usize) -> Option<UnknownOrigin> {
+    match candidate.mode {
+        Mode::Bootsel => None,
+        Mode::Running => follow(candidate, attached).err(),
+    }
+}
+
 /// How `run` recognises the board it rebooted once it is in BOOTSEL mode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Follow {
@@ -410,6 +427,21 @@ mod tests {
     fn a_running_board_at_an_unknown_port_among_others_is_refused() {
         let running = at_an_unknown_port(board(Mode::Running, Some("A"), "1", &[2]));
         assert_eq!(follow(&running, 2), Err(UnknownOrigin(running.clone())));
+    }
+
+    #[test]
+    fn run_cannot_act_on_a_running_board_at_an_unknown_port_among_others() {
+        let running = at_an_unknown_port(board(Mode::Running, Some("A"), "1", &[2]));
+        assert_eq!(unfollowable(&running, 2), Some(UnknownOrigin(running.clone())));
+        assert_eq!(unfollowable(&running, 1), None, "alone it is the only arrival");
+    }
+
+    #[test]
+    fn run_can_act_on_a_board_it_can_follow_or_need_not_reboot() {
+        let known = board(Mode::Running, Some("A"), "1", &[2]);
+        assert_eq!(unfollowable(&known, 2), None);
+        let in_bootsel = at_an_unknown_port(board(Mode::Bootsel, None, "1", &[2]));
+        assert_eq!(unfollowable(&in_bootsel, 2), None);
     }
 
     #[test]

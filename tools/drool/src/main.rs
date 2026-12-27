@@ -22,8 +22,8 @@ use clap::{Args, Parser, Subcommand};
 use device::Board;
 use reset::RebootTarget;
 use select::{
-    follow, matching, naming, naming_help, select, Candidate, Follow, Mode, PortChain,
-    SelectError, Selector,
+    follow, matching, naming, naming_help, select, unfollowable, Candidate, Follow, Mode,
+    PortChain, SelectError, Selector, UnknownOrigin,
 };
 
 /// How long `run` waits for the ROM to re-enumerate as PICOBOOT.
@@ -65,19 +65,26 @@ struct Wanted {
     may_ask: bool,
 }
 
+impl Target {
+    /// The boards the selector flags leave in the running.
+    fn selector(self) -> Selector {
+        Selector {
+            serial: self.serial,
+            bus: self.bus,
+            ports: self.port.map(|PortChain(ports)| ports),
+        }
+    }
+}
+
 impl From<Target> for Wanted {
     fn from(target: Target) -> Self {
         Wanted {
-            selector: Selector {
-                serial: target.serial,
-                bus: target.bus,
-                ports: target.port.map(|PortChain(ports)| ports),
-            },
             may_ask: prompt::may_ask(
                 target.no_prompt,
                 std::io::stdin().is_terminal(),
                 std::io::stderr().is_terminal(),
             ),
+            selector: target.selector(),
         }
     }
 }
@@ -132,14 +139,20 @@ fn main() -> Result<()> {
 /// when `boards` is empty.
 ///
 /// When several boards fit, the user is asked which one if they may be;
-/// otherwise several boards are refused.
-fn choose(mut boards: Vec<Board>, wanted: &Wanted, none_attached: &str) -> Result<Board> {
+/// otherwise several boards are refused. A board `refused` gives a reason
+/// for is shown in the question but cannot be answered with.
+fn choose(
+    mut boards: Vec<Board>,
+    wanted: &Wanted,
+    refused: impl Fn(&Candidate) -> Option<String>,
+    none_attached: &str,
+) -> Result<Board> {
     let candidates: Vec<Candidate> = boards.iter().map(|board| board.candidate.clone()).collect();
     match select(&candidates, &wanted.selector) {
         Ok(index) => Ok(boards.swap_remove(index)),
         Err(SelectError::NoCandidates) => bail!("{none_attached}"),
         Err(SelectError::Unspecified(_) | SelectError::MultipleMatches(_)) if wanted.may_ask => {
-            let index = ask_which(&candidates, &wanted.selector)?;
+            let index = ask_which(&candidates, &wanted.selector, refused)?;
             Ok(boards.swap_remove(index))
         }
         Err(refusal) => bail!(
@@ -151,29 +164,38 @@ fn choose(mut boards: Vec<Board>, wanted: &Wanted, none_attached: &str) -> Resul
 
 /// Asks which of the boards `selector` leaves in the running to act on, and
 /// returns its index into `candidates`.
-fn ask_which(candidates: &[Candidate], selector: &Selector) -> Result<usize> {
+fn ask_which(
+    candidates: &[Candidate],
+    selector: &Selector,
+    refused: impl Fn(&Candidate) -> Option<String>,
+) -> Result<usize> {
     let in_the_running = matching(candidates, selector);
-    let listed: Vec<Candidate> = in_the_running
-        .iter()
-        .map(|&index| candidates[index].clone())
-        .collect();
 
     if selector.is_empty() {
         eprintln!("Several boards are attached:");
     } else {
         eprintln!("The given selection matches several boards:");
     }
-    let answer = prompt::ask(&listed, &mut std::io::stdin().lock(), &mut std::io::stderr())
-        .context("failed to ask which board to act on")?;
+    let answer = prompt::ask_among(
+        candidates,
+        &in_the_running,
+        &refused,
+        &mut std::io::stdin().lock(),
+        &mut std::io::stderr(),
+    )
+    .context("failed to ask which board to act on")?;
     let Some(chosen) = answer else {
+        if in_the_running.iter().all(|&index| refused(&candidates[index]).is_some()) {
+            bail!("none of these boards can be chosen");
+        }
         bail!("no board was chosen; name one with --serial, --port or --bus");
     };
 
-    eprintln!("Acting on {}", listed[chosen]);
-    if let Some(flags) = naming(&listed[chosen], candidates) {
+    eprintln!("Acting on {}", candidates[chosen]);
+    if let Some(flags) = naming(&candidates[chosen], candidates) {
         eprintln!("To skip this question next time, pass: {flags}");
     }
-    Ok(in_the_running[chosen])
+    Ok(chosen)
 }
 
 fn cmd_reboot(app: bool, wanted: &Wanted) -> Result<()> {
@@ -185,7 +207,7 @@ fn cmd_reboot(app: bool, wanted: &Wanted) -> Result<()> {
 
     let mut running = device::attached()?;
     running.retain(|board| board.candidate.mode == Mode::Running);
-    let board = choose(running, wanted, NO_RESET_INTERFACE)?;
+    let board = choose(running, wanted, |_| None, NO_RESET_INTERFACE)?;
 
     reboot_running(&board, direction)
 }
@@ -205,6 +227,7 @@ fn cmd_flash(elf: &Path, run_after: bool, wanted: &Wanted) -> Result<()> {
     let board = choose(
         device::attached_in_bootsel()?,
         wanted,
+        |_| None,
         "no RP2040/RP2350 device found in BOOTSEL mode",
     )?;
     flash::flash_elf(elf, board.info, run_after)
@@ -216,6 +239,7 @@ fn cmd_run(elf: &Path, wanted: &Wanted) -> Result<()> {
     let board = choose(
         boards,
         wanted,
+        |candidate| unfollowable(candidate, attached).map(|_| UnknownOrigin::IN_BRIEF.to_owned()),
         "found neither a running device with the drooling reset interface \
          (vendor class 0xFF, subclass 0x00, protocol 0x01) nor a device in BOOTSEL mode",
     )?;
@@ -245,6 +269,77 @@ fn into_bootsel(board: Board, attached: usize) -> Result<Board> {
                     device::wait_for_only_bootsel(BOOTSEL_TIMEOUT, BOOTSEL_POLL_INTERVAL)
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use select::Location;
+
+    fn board(serial: Option<&str>, bus: &str, ports: &[u8]) -> Candidate {
+        Candidate {
+            mode: Mode::Running,
+            vid: 0x2e8a,
+            pid: 0x000a,
+            serial: serial.map(str::to_owned),
+            location: Some(Location {
+                bus: bus.to_owned(),
+                ports: ports.to_vec(),
+            }),
+        }
+    }
+
+    /// Splits a command line the way a shell does for the flags `naming`
+    /// shows: on spaces, with double quotes around a value removed.
+    fn as_a_shell_splits(flags: &str) -> Vec<String> {
+        let mut words = vec![String::new()];
+        let mut quoted = false;
+        for c in flags.chars() {
+            match c {
+                '"' => quoted = !quoted,
+                ' ' if !quoted => words.push(String::new()),
+                c => words.last_mut().expect("never empty").push(c),
+            }
+        }
+        words
+    }
+
+    #[test]
+    fn the_flags_shown_for_a_board_select_that_board_when_typed_back() {
+        let boards = [
+            board(Some("E66"), "1", &[2]),
+            board(Some("SAME"), "1", &[10, 4]),
+            board(Some("SAME"), "2", &[7]),
+            board(None, "USBROOT(0)", &[3]),
+            board(None, "USBROOT(1)", &[3]),
+        ];
+        let shown: Vec<String> = boards
+            .iter()
+            .map(|board| naming(board, &boards).expect("each of these can be named"))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "--serial E66",
+                "--port 10.4",
+                "--port 7",
+                "--port 3 --bus \"USBROOT(0)\"",
+                "--port 3 --bus \"USBROOT(1)\"",
+            ]
+        );
+
+        for (index, flags) in shown.iter().enumerate() {
+            let mut typed = vec!["drool".to_owned(), "reboot".to_owned()];
+            typed.extend(as_a_shell_splits(flags));
+            let Command::Reboot { target, .. } = Cli::try_parse_from(typed)
+                .unwrap_or_else(|error| panic!("{flags}: {error}"))
+                .command
+            else {
+                panic!("{flags}: not parsed as reboot");
+            };
+            assert_eq!(select(&boards, &target.selector()), Ok(index), "{flags}");
         }
     }
 }
