@@ -212,13 +212,13 @@ mod tests {
     }
 
     #[test]
-    fn given_no_flag_when_flashing_or_running_then_another_chips_elf_is_refused() {
+    fn given_no_flag_when_flashing_or_running_then_any_chip_is_not_asked_for() {
         assert!(!any_chip_of(&["drool", "flash", "firmware.elf"]));
         assert!(!any_chip_of(&["drool", "run", "firmware.elf"]));
     }
 
     #[test]
-    fn given_the_flag_the_refusal_names_when_flashing_or_running_then_the_elf_is_written_anyway() {
+    fn given_the_flag_the_refusal_names_when_flashing_or_running_then_any_chip_is_asked_for() {
         assert!(any_chip_of(&["drool", "flash", plan::ANY_CHIP_FLAG, "firmware.elf"]));
         assert!(any_chip_of(&["drool", "run", "firmware.elf", plan::ANY_CHIP_FLAG]));
     }
