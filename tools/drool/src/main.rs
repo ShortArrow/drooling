@@ -160,10 +160,18 @@ fn cmd_run(elf: &Path, selector: &Selector) -> Result<()> {
          (vendor class 0xFF, subclass 0x00, protocol 0x01) nor a device in BOOTSEL mode",
     )?;
 
-    let bootsel = match board.candidate.mode {
+    let bootsel = into_bootsel(board, attached)?;
+    flash::flash_elf(elf, bootsel.info, true)
+}
+
+/// Brings `board` into BOOTSEL mode, rebooting it if it runs an application,
+/// and returns it as it enumerates there. `attached` is how many candidates
+/// were attached in all when `board` was chosen.
+fn into_bootsel(board: Board, attached: usize) -> Result<Board> {
+    match board.candidate.mode {
         Mode::Bootsel => {
             println!("Device is already in BOOTSEL mode");
-            board
+            Ok(board)
         }
         Mode::Running => {
             let how = follow(&board.candidate, attached)?;
@@ -171,14 +179,12 @@ fn cmd_run(elf: &Path, selector: &Selector) -> Result<()> {
             println!("Waiting for the ROM to enumerate...");
             match how {
                 Follow::At(origin) => {
-                    device::wait_for_bootsel_at(&origin, BOOTSEL_TIMEOUT, BOOTSEL_POLL_INTERVAL)?
+                    device::wait_for_bootsel_at(&origin, BOOTSEL_TIMEOUT, BOOTSEL_POLL_INTERVAL)
                 }
                 Follow::OnlyArrival => {
-                    device::wait_for_only_bootsel(BOOTSEL_TIMEOUT, BOOTSEL_POLL_INTERVAL)?
+                    device::wait_for_only_bootsel(BOOTSEL_TIMEOUT, BOOTSEL_POLL_INTERVAL)
                 }
             }
         }
-    };
-
-    flash::flash_elf(elf, bootsel.info, true)
+    }
 }

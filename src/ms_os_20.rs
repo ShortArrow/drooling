@@ -128,8 +128,9 @@ mod tests {
         u16::from_le_bytes([desc[offset], desc[offset + 1]])
     }
 
-    /// Windows の MS OS 2.0 バリデータと同じ規則でセット全体を走査する。
-    /// 各 subset 長は自身のヘッダを含み、子孫は親領域に収まらなければならない。
+    /// Walks the whole set by the rules of the Windows MS OS 2.0 validator:
+    /// each subset length includes its own header, and every descendant must
+    /// fit inside its parent.
     #[test]
     fn descriptor_set_lengths_are_consistent() {
         let desc = MS_OS_20_DESCRIPTOR_SET;
@@ -175,9 +176,44 @@ mod tests {
     }
 
     #[test]
+    fn bos_platform_capability_carries_the_ms_os_20_uuid_and_vendor_code() {
+        assert_eq!(&BOS_DESCRIPTOR[9..25], &MS_OS_20_PLATFORM_UUID, "platform capability UUID");
+        assert_eq!(
+            &BOS_DESCRIPTOR[25..29],
+            &MS_OS_20_DESCRIPTOR_SET[4..8],
+            "dwWindowsVersion matches the set header"
+        );
+        assert_eq!(BOS_DESCRIPTOR[31], MS_OS_20_VENDOR_CODE, "bMS_VendorCode");
+    }
+
+    #[test]
     fn update_interface_number_patches_function_subset() {
         let patched = update_interface_number(2);
         assert_eq!(patched[FUNCTION_SUBSET_FIRST_INTERFACE_OFFSET], 2);
         assert_eq!(u16_at(&patched, 26), 20, "compatible ID wLength must stay intact");
+    }
+
+    #[test]
+    fn update_interface_number_writes_b_first_interface_of_the_function_subset() {
+        // Set header (10) + configuration subset header (8), then the function
+        // subset's wLength (2) and wDescriptorType (2) precede bFirstInterface.
+        let b_first_interface = 10 + 8 + 2 + 2;
+        let patched = update_interface_number(7);
+        assert_eq!(u16_at(&patched, b_first_interface - 2), 0x02, "function subset type");
+        assert_eq!(patched[b_first_interface], 7);
+    }
+
+    #[test]
+    fn update_interface_number_changes_no_other_byte() {
+        for interface_num in [0, 2, 255] {
+            let patched = update_interface_number(interface_num);
+            for (offset, byte) in patched.iter().enumerate() {
+                if offset == FUNCTION_SUBSET_FIRST_INTERFACE_OFFSET {
+                    assert_eq!(*byte, interface_num);
+                } else {
+                    assert_eq!(*byte, MS_OS_20_DESCRIPTOR_SET[offset], "byte {offset} changed");
+                }
+            }
+        }
     }
 }
