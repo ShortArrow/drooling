@@ -17,9 +17,10 @@ under `### Breaking`.
   rebooted board left; before, it could reboot one board and overwrite
   another.
 - `drool run` reads the ELF and plans the writes before it reboots the
-  board. A file that is missing, is not an ELF or holds nothing to flash
-  now leaves the board running its application; before, the board was
-  rebooted first and left waiting in BOOTSEL mode.
+  board. A file that is missing, is not an ELF, holds nothing to flash or
+  is an image neither chip would start now leaves the board running its
+  application; before, the board was rebooted first and left waiting in
+  BOOTSEL mode.
 
 - `drool` no longer writes an ELF built for the other chip. It used to
   erase the board's firmware, write the image and report "Rebooting into

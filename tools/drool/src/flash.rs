@@ -13,7 +13,7 @@ use anyhow::{bail, Context, Result};
 use picoboot::{Access, Connection, Picoboot, Target};
 use tokio::runtime::{Builder, Runtime};
 
-use crate::plan::{refuse_another_chip, write_plan, Chip, WritePlan, PAGE_SIZE};
+use crate::plan::{refuse_another_chip, refuse_unstartable, write_plan, Chip, WritePlan, PAGE_SIZE};
 
 /// Delay the device waits before rebooting, giving the reboot command time to
 /// be acknowledged before the USB link drops.
@@ -31,11 +31,16 @@ fn runtime() -> Result<Runtime> {
 }
 
 /// Reads `path` and plans the writes. Touches no device.
-pub fn plan_elf(path: &Path) -> Result<WritePlan> {
+///
+/// An image that neither chip would start is refused here, unless `any_chip`
+/// is set.
+pub fn plan_elf(path: &Path, any_chip: bool) -> Result<WritePlan> {
     let bytes =
         std::fs::read(path).with_context(|| format!("failed to read ELF file {}", path.display()))?;
-    write_plan(&bytes)
-        .with_context(|| format!("failed to build a flash plan for {}", path.display()))
+    let plan = write_plan(&bytes)
+        .with_context(|| format!("failed to build a flash plan for {}", path.display()))?;
+    refuse_unstartable(plan.built_for, any_chip)?;
+    Ok(plan)
 }
 
 /// Applies `plan` to the BOOTSEL device `info`.
