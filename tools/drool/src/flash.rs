@@ -241,6 +241,10 @@ mod tests {
         target: Target,
         calls: Vec<String>,
         flash: Vec<(u32, Vec<u8>)>,
+        /// The call that fails, by the first word it is recorded with.
+        failing: Option<&'static str>,
+        /// Whether a read returns other bytes than were written.
+        forgets_writes: bool,
     }
 
     impl Recorded {
@@ -249,7 +253,24 @@ mod tests {
                 target,
                 calls: Vec::new(),
                 flash: Vec::new(),
+                failing: None,
+                forgets_writes: false,
             }
+        }
+
+        fn failing_at(mut self, call: &'static str) -> Self {
+            self.failing = Some(call);
+            self
+        }
+
+        /// Records `call` and fails it if it is the one set to fail.
+        fn record(&mut self, call: String) -> Result<()> {
+            let fails = self.failing.is_some_and(|failing| call.starts_with(failing));
+            self.calls.push(call);
+            if fails {
+                bail!("the device refused");
+            }
+            Ok(())
         }
     }
 
@@ -259,33 +280,32 @@ mod tests {
         }
 
         async fn reset_interface(&mut self) -> Result<()> {
-            self.calls.push("reset interface".to_owned());
-            Ok(())
+            self.record("reset interface".to_owned())
         }
 
         async fn claim_exclusive_access(&mut self) -> Result<()> {
-            self.calls.push("claim exclusive access".to_owned());
-            Ok(())
+            self.record("claim exclusive access".to_owned())
         }
 
         async fn exit_xip(&mut self) -> Result<()> {
-            self.calls.push("exit xip".to_owned());
-            Ok(())
+            self.record("exit xip".to_owned())
         }
 
         async fn erase(&mut self, addr: u32, len: u32) -> Result<()> {
-            self.calls.push(format!("erase {addr:#x}+{len:#x}"));
-            Ok(())
+            self.record(format!("erase {addr:#x}+{len:#x}"))
         }
 
         async fn write(&mut self, addr: u32, data: &[u8]) -> Result<()> {
-            self.calls.push(format!("write {addr:#x}+{:#x}", data.len()));
+            self.record(format!("write {addr:#x}+{:#x}", data.len()))?;
             self.flash.push((addr, data.to_vec()));
             Ok(())
         }
 
         async fn read(&mut self, addr: u32, len: u32) -> Result<Vec<u8>> {
-            self.calls.push(format!("read {addr:#x}+{len:#x}"));
+            self.record(format!("read {addr:#x}+{len:#x}"))?;
+            if self.forgets_writes {
+                return Ok(vec![crate::plan::ERASED_BYTE; len as usize]);
+            }
             let (_, data) = self
                 .flash
                 .iter()
@@ -295,8 +315,7 @@ mod tests {
         }
 
         async fn reboot(&mut self, _delay: Duration) -> Result<()> {
-            self.calls.push("reboot".to_owned());
-            Ok(())
+            self.record("reboot".to_owned())
         }
     }
 
@@ -386,5 +405,62 @@ mod tests {
         applied(&mut board, &plan, false, false).expect("the image is written");
 
         assert_eq!(board.calls.last().map(String::as_str), Some("read 0x10000000+0x100"));
+    }
+
+    #[test]
+    fn given_a_device_that_reads_back_other_bytes_when_flashed_then_it_fails_and_is_not_rebooted() {
+        let mut board = Recorded::reporting(Target::Rp2040);
+        board.forgets_writes = true;
+        let plan = one_page_built_for(BuiltFor::Chip(Chip::Rp2040));
+
+        let error = applied(&mut board, &plan, true, false).expect_err("the write did not hold");
+
+        assert!(error.to_string().contains("verification failed"), "{error}");
+        assert_eq!(board.calls.last().map(String::as_str), Some("read 0x10000000+0x100"));
+    }
+
+    #[test]
+    fn given_a_device_that_refuses_the_interface_reset_when_flashed_then_the_session_goes_on() {
+        let mut board = Recorded::reporting(Target::Rp2040).failing_at("reset");
+        let plan = one_page_built_for(BuiltFor::Chip(Chip::Rp2040));
+
+        applied(&mut board, &plan, true, false).expect("a refused reset is not fatal");
+
+        assert_eq!(board.calls.last().map(String::as_str), Some("reboot"));
+    }
+
+    #[test]
+    fn given_a_call_the_device_refuses_when_flashed_then_the_session_ends_there() {
+        for (failing, context) in [
+            ("claim", "exclusive PICOBOOT access"),
+            ("exit", "exit XIP"),
+            ("erase", "failed to erase 0x1000 bytes at 0x10000000"),
+            ("write", "failed to write 256 bytes at 0x10000000"),
+            ("read", "failed to read back 256 bytes at 0x10000000"),
+            ("reboot", "failed to reboot"),
+        ] {
+            let mut board = Recorded::reporting(Target::Rp2040).failing_at(failing);
+            let plan = one_page_built_for(BuiltFor::Chip(Chip::Rp2040));
+
+            let error = applied(&mut board, &plan, true, false).expect_err(failing);
+
+            assert!(error.to_string().contains(context), "{failing}: {error}");
+            let last = board.calls.last().expect("the failing call is recorded");
+            assert!(last.starts_with(failing), "{failing}: {:?}", board.calls);
+        }
+    }
+
+    #[test]
+    fn given_a_plan_with_nothing_to_write_when_flashed_then_nothing_is_read_back() {
+        let mut board = Recorded::reporting(Target::Rp2040);
+        let plan = WritePlan {
+            built_for: BuiltFor::Chip(Chip::Rp2040),
+            erase: Vec::new(),
+            write: Vec::new(),
+        };
+
+        applied(&mut board, &plan, false, false).expect("there is nothing to do");
+
+        assert_eq!(board.calls, ["reset interface", "claim exclusive access", "exit xip"]);
     }
 }
