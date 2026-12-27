@@ -17,6 +17,12 @@ under `### Breaking`.
   rebooted board left; before, it could reboot one board and overwrite
   another.
 
+- `drool` no longer writes an ELF built for the other chip. It used to
+  erase the board's firmware, write the image and report "Rebooting into
+  the application" for a board that cannot run it. It now compares the
+  ELF with the chip the BOOTSEL device reports and stops before erasing.
+  An ELF for a machine that is neither Arm nor RISC-V is refused as well.
+
 ### Changed
 
 - `drool` resets the PICOBOOT interface before its first command,

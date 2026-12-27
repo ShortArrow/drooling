@@ -10,10 +10,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use picoboot::{Access, Connection, Picoboot};
+use picoboot::{Access, Connection, Picoboot, Target};
 use tokio::runtime::{Builder, Runtime};
 
-use crate::plan::{write_plan, WritePlan, PAGE_SIZE};
+use crate::plan::{refuse_another_chip, write_plan, Chip, WritePlan, PAGE_SIZE};
 
 /// Delay the device waits before rebooting, giving the reboot command time to
 /// be acknowledged before the USB link drops.
@@ -55,6 +55,16 @@ async fn apply_plan(plan: &WritePlan, info: nusb::DeviceInfo, run_after: bool) -
         .await
         .context("failed to connect to the PICOBOOT device")?;
     println!("Connected to {} in BOOTSEL mode", conn.target());
+
+    let board = match conn.target() {
+        Target::Rp2040 => Chip::Rp2040,
+        Target::Rp2350 => Chip::Rp2350,
+        Target::Custom { vid, pid } => bail!(
+            "the BOOTSEL device {vid:04x}:{pid:04x} is neither an RP2040 nor an RP2350; \
+             nothing was erased or written"
+        ),
+    };
+    refuse_another_chip(plan.built_for, board)?;
 
     // A session that ended mid-command leaves the ROM's PICOBOOT state, and
     // possibly a stalled endpoint, behind; the next command would then fail.

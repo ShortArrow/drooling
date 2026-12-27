@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{bail, Context, Result};
-use object::read::elf::{ElfFile32, ProgramHeader};
+use object::read::elf::{ElfFile32, FileHeader, ProgramHeader};
 use object::Endianness;
 
 /// Start of the memory-mapped flash window on RP2040/RP2350.
@@ -43,6 +43,8 @@ pub const ERASED_BYTE: u8 = 0xFF;
 /// command. Both `erase` and `write` are sorted by ascending address.
 #[derive(Debug, PartialEq, Eq)]
 pub struct WritePlan {
+    /// The chip the image says it runs on.
+    pub built_for: Chip,
     /// Sectors to erase, as `(address, length)`, sorted and coalesced.
     pub erase: Vec<(u32, u32)>,
     /// Page-aligned data to write, as `(address, data)`, sorted by address.
@@ -56,11 +58,101 @@ pub struct WritePlan {
 /// segments with no file content are dropped; it is an error for none to
 /// remain, and an error for two segments to claim the same byte address.
 pub fn write_plan(elf: &[u8]) -> Result<WritePlan> {
-    let bytes = byte_map(elf)?;
+    let file = ElfFile32::<Endianness>::parse(elf).context("input is not a 32-bit ELF file")?;
+    let bytes = byte_map(&file, elf)?;
+    let built_for = built_for(file.elf_header().e_machine(file.endian()), &bytes)?;
     let write = write_chunks(&bytes);
     let erase = erase_ranges(&write)?;
 
-    Ok(WritePlan { erase, write })
+    Ok(WritePlan {
+        built_for,
+        erase,
+        write,
+    })
+}
+
+/// The two chips drool flashes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chip {
+    Rp2040,
+    Rp2350,
+}
+
+impl std::fmt::Display for Chip {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Chip::Rp2040 => "RP2040",
+            Chip::Rp2350 => "RP2350",
+        })
+    }
+}
+
+/// Refuses an image built for `image` when the board is a `board`.
+pub fn refuse_another_chip(image: Chip, board: Chip) -> Result<()> {
+    if image != board {
+        bail!(
+            "this ELF is built for {image}, but the board is an {board}; \
+             nothing was erased or written"
+        );
+    }
+    Ok(())
+}
+
+/// How far into an image the boot ROM looks for an image definition.
+const DEFINITION_WINDOW: u32 = 4096;
+/// First word of a block, such as an image definition.
+const BLOCK_MARKER_START: u32 = 0xffff_ded3;
+/// Low half of an image type item: the item type and its one-word length.
+const IMAGE_TYPE_ITEM: u32 = 0x0142;
+/// The bits of an image type item's flags that name the chip.
+const IMAGE_TYPE_CHIP_MASK: u32 = 0x7000;
+const IMAGE_TYPE_CHIP_RP2350: u32 = 0x1000;
+
+/// Which chip the image mapped in `bytes`, from an ELF for `machine`, runs on.
+///
+/// An RP2350 image says so in an image definition block within its first
+/// [`DEFINITION_WINDOW`] bytes: the RP2350 boot ROM does not start an image
+/// without one. An RP2040 image carries none, so an Arm image without the
+/// block is taken to be for RP2040, the only chip that would start it.
+fn built_for(machine: u16, bytes: &BTreeMap<u32, u8>) -> Result<Chip> {
+    if machine != object::elf::EM_ARM && machine != object::elf::EM_RISCV {
+        bail!(
+            "the ELF is for a machine that is neither Arm nor RISC-V \
+             (e_machine {machine}), so neither RP2040 nor RP2350 can run it"
+        );
+    }
+
+    match defined_chip(bytes) {
+        Some(chip) => Ok(chip),
+        None if machine == object::elf::EM_ARM => Ok(Chip::Rp2040),
+        None => bail!(
+            "the RISC-V ELF has no image definition block in its first \
+             {DEFINITION_WINDOW} bytes, so neither RP2040 nor RP2350 can run it"
+        ),
+    }
+}
+
+/// The chip named by the first image definition in the image's first
+/// [`DEFINITION_WINDOW`] bytes, if there is one.
+fn defined_chip(bytes: &BTreeMap<u32, u8>) -> Option<Chip> {
+    let start = *bytes.keys().next()?;
+    let word = |addr: u32| -> Option<u32> {
+        let mut le = [0u8; 4];
+        for (offset, byte) in le.iter_mut().enumerate() {
+            *byte = *bytes.get(&addr.checked_add(offset as u32)?)?;
+        }
+        Some(u32::from_le_bytes(le))
+    };
+
+    (start..start.saturating_add(DEFINITION_WINDOW))
+        .step_by(4)
+        .filter(|&addr| word(addr) == Some(BLOCK_MARKER_START))
+        .filter_map(|addr| word(addr.checked_add(4)?))
+        .find(|item| item & 0xffff == IMAGE_TYPE_ITEM)
+        .map(|item| match (item >> 16) & IMAGE_TYPE_CHIP_MASK {
+            IMAGE_TYPE_CHIP_RP2350 => Chip::Rp2350,
+            _ => Chip::Rp2040,
+        })
 }
 
 /// Places every flash-resident segment byte at its absolute address.
@@ -68,8 +160,7 @@ pub fn write_plan(elf: &[u8]) -> Result<WritePlan> {
 /// A `BTreeMap` keeps the bytes ordered by address, which is what lets the
 /// chunking walk them in one pass, and makes a double-claimed address —
 /// two segments overlapping — directly detectable.
-fn byte_map(elf: &[u8]) -> Result<BTreeMap<u32, u8>> {
-    let file = ElfFile32::<Endianness>::parse(elf).context("input is not a 32-bit ELF file")?;
+fn byte_map(file: &ElfFile32<'_, Endianness>, elf: &[u8]) -> Result<BTreeMap<u32, u8>> {
     let endian = file.endian();
 
     let mut bytes: BTreeMap<u32, u8> = BTreeMap::new();
@@ -233,6 +324,157 @@ mod tests {
             out.extend_from_slice(data);
         }
         out
+    }
+
+    /// Offset of `e_machine` in the ELF header.
+    const E_MACHINE: usize = 18;
+    const EM_386: u16 = 3;
+    const EM_RISCV: u16 = 243;
+
+    fn for_machine(mut elf: Vec<u8>, machine: u16) -> Vec<u8> {
+        elf[E_MACHINE..E_MACHINE + 2].copy_from_slice(&machine.to_le_bytes());
+        elf
+    }
+
+    /// `len` bytes of image holding an image definition block at `offset`
+    /// whose image type item carries `flags`.
+    fn image_with_definition(len: usize, offset: usize, flags: u16) -> Vec<u8> {
+        let block = [
+            0xffff_ded3u32,
+            (u32::from(flags) << 16) | 0x0142,
+            0x0000_01ff,
+            0,
+            0xab12_3579,
+        ];
+        let mut image = vec![0u8; len];
+        for (index, word) in block.iter().enumerate() {
+            let at = offset + index * 4;
+            image[at..at + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        image
+    }
+
+    const EXE_FOR_RP2350_ARM: u16 = 0x1021;
+    const EXE_FOR_RP2350_RISCV: u16 = 0x1101;
+    const EXE_FOR_RP2040: u16 = 0x0001;
+
+    #[test]
+    fn given_an_arm_elf_without_an_image_definition_when_planned_then_it_is_built_for_rp2040() {
+        let elf = elf_with_segments(&[(0x1000_0000, &[0x11; 512])]);
+
+        let plan = write_plan(&elf).expect("the segment lies in flash");
+
+        assert_eq!(plan.built_for, Chip::Rp2040);
+    }
+
+    #[test]
+    fn given_an_elf_with_an_rp2350_image_definition_when_planned_then_it_is_built_for_rp2350() {
+        for (flags, machine) in [(EXE_FOR_RP2350_ARM, 40), (EXE_FOR_RP2350_RISCV, EM_RISCV)] {
+            let image = image_with_definition(512, 0x100, flags);
+            let elf = for_machine(elf_with_segments(&[(0x1000_0000, &image)]), machine);
+
+            let plan = write_plan(&elf).expect("the segment lies in flash");
+
+            assert_eq!(plan.built_for, Chip::Rp2350, "flags {flags:#06x}");
+        }
+    }
+
+    #[test]
+    fn given_an_image_definition_naming_rp2040_when_planned_then_it_is_built_for_rp2040() {
+        let image = image_with_definition(512, 0x100, EXE_FOR_RP2040);
+        let elf = elf_with_segments(&[(0x1000_0000, &image)]);
+
+        let plan = write_plan(&elf).expect("the segment lies in flash");
+
+        assert_eq!(plan.built_for, Chip::Rp2040);
+    }
+
+    #[test]
+    fn given_an_image_that_does_not_start_at_the_start_of_flash_when_planned_then_its_definition_is_still_found(
+    ) {
+        let image = image_with_definition(512, 0x100, EXE_FOR_RP2350_ARM);
+        let elf = elf_with_segments(&[(0x1004_0000, &image)]);
+
+        let plan = write_plan(&elf).expect("the segment lies in flash");
+
+        assert_eq!(plan.built_for, Chip::Rp2350);
+    }
+
+    #[test]
+    fn given_an_image_definition_past_the_first_4096_bytes_when_planned_then_it_does_not_count() {
+        let image = image_with_definition(8192, 4096, EXE_FOR_RP2350_ARM);
+        let elf = elf_with_segments(&[(0x1000_0000, &image)]);
+
+        let plan = write_plan(&elf).expect("the segment lies in flash");
+
+        assert_eq!(plan.built_for, Chip::Rp2040);
+    }
+
+    #[test]
+    fn given_a_block_that_is_not_an_image_definition_when_planned_then_it_names_no_chip() {
+        // A block whose first item is not an image type item, with the bit
+        // an image type item would use for RP2350 set in its upper half.
+        let mut image = image_with_definition(512, 0x100, EXE_FOR_RP2350_ARM);
+        image[0x104..0x108].copy_from_slice(&0x1000_010au32.to_le_bytes());
+        let elf = elf_with_segments(&[(0x1000_0000, &image)]);
+
+        let plan = write_plan(&elf).expect("the segment lies in flash");
+
+        assert_eq!(plan.built_for, Chip::Rp2040);
+    }
+
+    #[test]
+    fn given_an_elf_for_a_machine_neither_chip_has_when_planned_then_it_is_refused() {
+        let elf = for_machine(elf_with_segments(&[(0x1000_0000, &[0x11; 256])]), EM_386);
+
+        let err = write_plan(&elf).expect_err("an x86 ELF runs on neither chip");
+
+        let message = format!("{err:#}");
+        assert!(
+            message.contains("neither Arm nor RISC-V"),
+            "error should name the machine problem, got: {message}"
+        );
+    }
+
+    #[test]
+    fn given_a_riscv_elf_without_an_image_definition_when_planned_then_it_is_refused() {
+        let elf = for_machine(elf_with_segments(&[(0x1000_0000, &[0x11; 256])]), EM_RISCV);
+
+        let err = write_plan(&elf).expect_err("RP2040 has no RISC-V core");
+
+        let message = format!("{err:#}");
+        assert!(
+            message.contains("image definition"),
+            "error should say what is missing, got: {message}"
+        );
+    }
+
+    #[test]
+    fn given_an_image_built_for_the_board_when_checked_then_it_is_accepted() {
+        assert!(refuse_another_chip(Chip::Rp2040, Chip::Rp2040).is_ok());
+        assert!(refuse_another_chip(Chip::Rp2350, Chip::Rp2350).is_ok());
+    }
+
+    #[test]
+    fn given_an_image_built_for_the_other_chip_when_checked_then_it_is_refused_and_says_nothing_was_written(
+    ) {
+        for (image, board) in [(Chip::Rp2040, Chip::Rp2350), (Chip::Rp2350, Chip::Rp2040)] {
+            let err = refuse_another_chip(image, board).expect_err("the chips differ");
+
+            let message = err.to_string();
+            assert!(
+                message.contains(&format!("built for {image}")),
+                "names the image's chip: {message}"
+            );
+            assert!(
+                message.contains(&format!("is an {board}")),
+                "names the board's chip: {message}"
+            );
+            assert!(
+                message.contains("nothing was erased or written"),
+                "says the board is untouched: {message}"
+            );
+        }
     }
 
     #[test]
