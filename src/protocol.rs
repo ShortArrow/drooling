@@ -53,4 +53,16 @@ mod tests {
         let w_value = 1 << 8;
         assert_eq!(bootsel_reset_args(w_value), (1 << 0, 0));
     }
+
+    #[test]
+    fn disable_interface_mask_is_seven_bits_wide() {
+        assert_eq!(bootsel_reset_args(0x007F), (0, 0x7F));
+        assert_eq!(bootsel_reset_args(0x0080), (0, 0), "bit 7 belongs to no field");
+    }
+
+    #[test]
+    fn gpio_pin_and_disable_mask_are_parsed_independently() {
+        let w_value = (1 << 8) | (25 << 9) | 0x03;
+        assert_eq!(bootsel_reset_args(w_value), (1 << 25, 0x03));
+    }
 }
