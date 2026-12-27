@@ -16,6 +16,10 @@ under `### Breaking`.
   flashes only the BOOTSEL device that appears on the USB port the
   rebooted board left; before, it could reboot one board and overwrite
   another.
+- `drool run` reads the ELF and plans the writes before it reboots the
+  board. A file that is missing, is not an ELF or holds nothing to flash
+  now leaves the board running its application; before, the board was
+  rebooted first and left waiting in BOOTSEL mode.
 
 ### Changed
 

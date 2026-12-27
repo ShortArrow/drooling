@@ -230,22 +230,43 @@ fn cmd_flash(elf: &Path, run_after: bool, wanted: &Wanted) -> Result<()> {
         |_| None,
         "no RP2040/RP2350 device found in BOOTSEL mode",
     )?;
-    flash::flash_elf(elf, board.info, run_after)
+    let plan = flash::plan_elf(elf)?;
+    flash::flash_plan(&plan, board.info, run_after)
 }
 
 fn cmd_run(elf: &Path, wanted: &Wanted) -> Result<()> {
-    let boards = device::attached()?;
-    let attached = boards.len();
-    let board = choose(
-        boards,
-        wanted,
-        |candidate| unfollowable(candidate, attached).map(|_| UnknownOrigin::IN_BRIEF.to_owned()),
-        "found neither a running device with the drooling reset interface \
-         (vendor class 0xFF, subclass 0x00, protocol 0x01) nor a device in BOOTSEL mode",
+    let (plan, bootsel) = prepared_before_reboot(
+        || flash::plan_elf(elf),
+        || {
+            let boards = device::attached()?;
+            let attached = boards.len();
+            let board = choose(
+                boards,
+                wanted,
+                |candidate| {
+                    unfollowable(candidate, attached).map(|_| UnknownOrigin::IN_BRIEF.to_owned())
+                },
+                "found neither a running device with the drooling reset interface \
+                 (vendor class 0xFF, subclass 0x00, protocol 0x01) nor a device in BOOTSEL mode",
+            )?;
+            into_bootsel(board, attached)
+        },
     )?;
+    flash::flash_plan(&plan, bootsel.info, true)
+}
 
-    let bootsel = into_bootsel(board, attached)?;
-    flash::flash_elf(elf, bootsel.info, true)
+/// Runs the two steps of `run` that come before any write: `prepare` reads
+/// and plans the ELF, `into_bootsel` reboots the board if it is running.
+///
+/// The ELF is prepared first, so that a file that cannot be flashed leaves
+/// the board running its application.
+fn prepared_before_reboot<P, B>(
+    prepare: impl FnOnce() -> Result<P>,
+    into_bootsel: impl FnOnce() -> Result<B>,
+) -> Result<(P, B)> {
+    let plan = prepare()?;
+    let bootsel = into_bootsel()?;
+    Ok((plan, bootsel))
 }
 
 /// Brings `board` into BOOTSEL mode, rebooting it if it runs an application,
@@ -276,6 +297,7 @@ fn into_bootsel(board: Board, attached: usize) -> Result<Board> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
     use select::Location;
 
     fn board(serial: Option<&str>, bus: &str, ports: &[u8]) -> Candidate {
@@ -341,5 +363,53 @@ mod tests {
             };
             assert_eq!(select(&boards, &target.selector()), Ok(index), "{flags}");
         }
+    }
+
+    #[test]
+    fn given_an_elf_that_cannot_be_flashed_when_run_then_the_board_is_not_rebooted() {
+        let rebooted = RefCell::new(false);
+
+        let outcome = prepared_before_reboot(
+            || -> Result<()> { bail!("failed to read ELF file missing.elf") },
+            || {
+                *rebooted.borrow_mut() = true;
+                Ok(())
+            },
+        );
+
+        let error = outcome.expect_err("the ELF could not be prepared");
+        assert!(error.to_string().contains("missing.elf"), "{error}");
+        assert!(!*rebooted.borrow(), "the board must be left running");
+    }
+
+    #[test]
+    fn given_an_elf_that_can_be_flashed_when_run_then_it_is_prepared_and_the_board_rebooted_after()
+    {
+        let steps = RefCell::new(Vec::new());
+
+        let outcome = prepared_before_reboot(
+            || {
+                steps.borrow_mut().push("prepare");
+                Ok("plan")
+            },
+            || {
+                steps.borrow_mut().push("reboot");
+                Ok("board")
+            },
+        );
+
+        assert_eq!(outcome.expect("both steps succeed"), ("plan", "board"));
+        assert_eq!(*steps.borrow(), ["prepare", "reboot"]);
+    }
+
+    #[test]
+    fn given_a_board_that_cannot_be_brought_into_bootsel_when_run_then_that_is_the_error() {
+        let outcome = prepared_before_reboot(
+            || Ok("plan"),
+            || -> Result<()> { bail!("no BOOTSEL device appeared") },
+        );
+
+        let error = outcome.expect_err("the reboot failed");
+        assert!(error.to_string().contains("no BOOTSEL device appeared"), "{error}");
     }
 }

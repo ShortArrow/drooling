@@ -30,15 +30,18 @@ fn runtime() -> Result<Runtime> {
         .context("failed to start the Tokio runtime driving the PICOBOOT transfers")
 }
 
-/// Reads `path`, plans the writes, and applies them to the BOOTSEL device `info`.
-pub fn flash_elf(path: &Path, info: nusb::DeviceInfo, run_after: bool) -> Result<()> {
+/// Reads `path` and plans the writes. Touches no device.
+pub fn plan_elf(path: &Path) -> Result<WritePlan> {
     let bytes =
         std::fs::read(path).with_context(|| format!("failed to read ELF file {}", path.display()))?;
-    let plan = write_plan(&bytes)
-        .with_context(|| format!("failed to build a flash plan for {}", path.display()))?;
+    write_plan(&bytes)
+        .with_context(|| format!("failed to build a flash plan for {}", path.display()))
+}
 
+/// Applies `plan` to the BOOTSEL device `info`.
+pub fn flash_plan(plan: &WritePlan, info: nusb::DeviceInfo, run_after: bool) -> Result<()> {
     let rt = runtime()?;
-    rt.block_on(apply_plan(&plan, info, run_after))
+    rt.block_on(apply_plan(plan, info, run_after))
 }
 
 /// Runs the whole PICOBOOT session on one connection.
