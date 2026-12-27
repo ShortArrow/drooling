@@ -10,10 +10,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use picoboot::{Access, Connection, Picoboot};
+use picoboot::{Access, Connection, Picoboot, Target};
 use tokio::runtime::{Builder, Runtime};
 
-use crate::plan::{write_plan, WritePlan, PAGE_SIZE};
+use crate::plan::{refuse_another_chip, write_plan, Chip, WritePlan, PAGE_SIZE};
 
 /// Delay the device waits before rebooting, giving the reboot command time to
 /// be acknowledged before the USB link drops.
@@ -31,21 +31,24 @@ fn runtime() -> Result<Runtime> {
 }
 
 /// Reads `path`, plans the writes, and applies them to the BOOTSEL device `info`.
-pub fn flash_elf(path: &Path, info: nusb::DeviceInfo, run_after: bool) -> Result<()> {
+///
+/// An image built for another chip than the device is refused before anything
+/// is erased, unless `any_chip` is set.
+pub fn flash_elf(path: &Path, info: nusb::DeviceInfo, run_after: bool, any_chip: bool) -> Result<()> {
     let bytes =
         std::fs::read(path).with_context(|| format!("failed to read ELF file {}", path.display()))?;
     let plan = write_plan(&bytes)
         .with_context(|| format!("failed to build a flash plan for {}", path.display()))?;
 
     let rt = runtime()?;
-    rt.block_on(apply_plan(&plan, info, run_after))
+    rt.block_on(apply_plan(&plan, info, run_after, any_chip))
 }
 
 /// Runs the whole PICOBOOT session on one connection.
 ///
 /// Erase, write, verify and reboot share a single [`Connection`], whose
 /// exclusive access and post-XIP state must persist across all of them.
-async fn apply_plan(plan: &WritePlan, info: nusb::DeviceInfo, run_after: bool) -> Result<()> {
+async fn apply_plan(plan: &WritePlan, info: nusb::DeviceInfo, run_after: bool, any_chip: bool) -> Result<()> {
     let mut picoboot = Picoboot::new(info)
         .await
         .context("failed to open the device in BOOTSEL mode")?;
@@ -55,6 +58,16 @@ async fn apply_plan(plan: &WritePlan, info: nusb::DeviceInfo, run_after: bool) -
         .await
         .context("failed to connect to the PICOBOOT device")?;
     println!("Connected to {} in BOOTSEL mode", conn.target());
+
+    let board = match conn.target() {
+        Target::Rp2040 => Chip::Rp2040,
+        Target::Rp2350 => Chip::Rp2350,
+        Target::Custom { vid, pid } => bail!(
+            "the BOOTSEL device {vid:04x}:{pid:04x} is neither an RP2040 nor an RP2350; \
+             nothing was erased or written"
+        ),
+    };
+    refuse_another_chip(plan.built_for, board, any_chip)?;
 
     // A session that ended mid-command leaves the ROM's PICOBOOT state, and
     // possibly a stalled endpoint, behind; the next command would then fail.

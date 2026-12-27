@@ -106,6 +106,9 @@ enum Command {
         /// Leave the device in BOOTSEL mode instead of running the firmware.
         #[arg(long)]
         no_run: bool,
+        /// Write the ELF even if it looks built for another chip than the board.
+        #[arg(long)]
+        any_chip: bool,
         #[command(flatten)]
         target: Target,
     },
@@ -115,6 +118,9 @@ enum Command {
     Run {
         /// The ELF to flash.
         elf: PathBuf,
+        /// Write the ELF even if it looks built for another chip than the board.
+        #[arg(long)]
+        any_chip: bool,
         #[command(flatten)]
         target: Target,
     },
@@ -129,9 +135,14 @@ fn main() -> Result<()> {
         Command::Flash {
             elf,
             no_run,
+            any_chip,
             target,
-        } => cmd_flash(&elf, !no_run, &target.into()),
-        Command::Run { elf, target } => cmd_run(&elf, &target.into()),
+        } => cmd_flash(&elf, !no_run, any_chip, &target.into()),
+        Command::Run {
+            elf,
+            any_chip,
+            target,
+        } => cmd_run(&elf, any_chip, &target.into()),
     }
 }
 
@@ -223,17 +234,17 @@ fn reboot_running(board: &Board, direction: RebootTarget) -> Result<()> {
     Ok(())
 }
 
-fn cmd_flash(elf: &Path, run_after: bool, wanted: &Wanted) -> Result<()> {
+fn cmd_flash(elf: &Path, run_after: bool, any_chip: bool, wanted: &Wanted) -> Result<()> {
     let board = choose(
         device::attached_in_bootsel()?,
         wanted,
         |_| None,
         "no RP2040/RP2350 device found in BOOTSEL mode",
     )?;
-    flash::flash_elf(elf, board.info, run_after)
+    flash::flash_elf(elf, board.info, run_after, any_chip)
 }
 
-fn cmd_run(elf: &Path, wanted: &Wanted) -> Result<()> {
+fn cmd_run(elf: &Path, any_chip: bool, wanted: &Wanted) -> Result<()> {
     let boards = device::attached()?;
     let attached = boards.len();
     let board = choose(
@@ -245,7 +256,7 @@ fn cmd_run(elf: &Path, wanted: &Wanted) -> Result<()> {
     )?;
 
     let bootsel = into_bootsel(board, attached)?;
-    flash::flash_elf(elf, bootsel.info, true)
+    flash::flash_elf(elf, bootsel.info, true, any_chip)
 }
 
 /// Brings `board` into BOOTSEL mode, rebooting it if it runs an application,
@@ -341,5 +352,29 @@ mod tests {
             };
             assert_eq!(select(&boards, &target.selector()), Ok(index), "{flags}");
         }
+    }
+
+    fn any_chip_of(args: &[&str]) -> bool {
+        match Cli::try_parse_from(args).expect("the command line parses").command {
+            Command::Flash { any_chip, .. } | Command::Run { any_chip, .. } => any_chip,
+            Command::Reboot { .. } => panic!("reboot writes nothing"),
+        }
+    }
+
+    #[test]
+    fn given_no_flag_when_flashing_or_running_then_any_chip_is_not_asked_for() {
+        assert!(!any_chip_of(&["drool", "flash", "firmware.elf"]));
+        assert!(!any_chip_of(&["drool", "run", "firmware.elf"]));
+    }
+
+    #[test]
+    fn given_the_flag_the_refusal_names_when_flashing_or_running_then_any_chip_is_asked_for() {
+        assert!(any_chip_of(&["drool", "flash", plan::ANY_CHIP_FLAG, "firmware.elf"]));
+        assert!(any_chip_of(&["drool", "run", "firmware.elf", plan::ANY_CHIP_FLAG]));
+    }
+
+    #[test]
+    fn given_the_flag_when_rebooting_then_it_is_not_an_option() {
+        assert!(Cli::try_parse_from(["drool", "reboot", plan::ANY_CHIP_FLAG]).is_err());
     }
 }
