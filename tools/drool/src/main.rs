@@ -241,22 +241,46 @@ fn cmd_flash(elf: &Path, run_after: bool, any_chip: bool, wanted: &Wanted) -> Re
         |_| None,
         "no RP2040/RP2350 device found in BOOTSEL mode",
     )?;
-    flash::flash_elf(elf, board.info, run_after, any_chip)
+    let plan = flash::plan_elf(elf, any_chip)?;
+    flash::flash_plan(&plan, board.info, run_after, any_chip)
 }
 
 fn cmd_run(elf: &Path, any_chip: bool, wanted: &Wanted) -> Result<()> {
-    let boards = device::attached()?;
-    let attached = boards.len();
-    let board = choose(
-        boards,
-        wanted,
-        |candidate| unfollowable(candidate, attached).map(|_| UnknownOrigin::IN_BRIEF.to_owned()),
-        "found neither a running device with the drooling reset interface \
-         (vendor class 0xFF, subclass 0x00, protocol 0x01) nor a device in BOOTSEL mode",
-    )?;
+    run_elf(
+        elf,
+        any_chip,
+        || {
+            let boards = device::attached()?;
+            let attached = boards.len();
+            let board = choose(
+                boards,
+                wanted,
+                |candidate| {
+                    unfollowable(candidate, attached).map(|_| UnknownOrigin::IN_BRIEF.to_owned())
+                },
+                "found neither a running device with the drooling reset interface \
+                 (vendor class 0xFF, subclass 0x00, protocol 0x01) nor a device in BOOTSEL mode",
+            )?;
+            into_bootsel(board, attached)
+        },
+        |plan, bootsel| flash::flash_plan(plan, bootsel.info, true, any_chip),
+    )
+}
 
-    let bootsel = into_bootsel(board, attached)?;
-    flash::flash_elf(elf, bootsel.info, true, any_chip)
+/// The steps of `run`, in order: read and plan `elf`, bring a board into
+/// BOOTSEL mode with `into_bootsel`, and `write` the plan to it.
+///
+/// The ELF comes first, so that a file that cannot be flashed leaves every
+/// board as it was: none is listed, asked about or rebooted.
+fn run_elf<B>(
+    elf: &Path,
+    any_chip: bool,
+    into_bootsel: impl FnOnce() -> Result<B>,
+    write: impl FnOnce(&plan::WritePlan, B) -> Result<()>,
+) -> Result<()> {
+    let plan = flash::plan_elf(elf, any_chip)?;
+    let bootsel = into_bootsel()?;
+    write(&plan, bootsel)
 }
 
 /// Brings `board` into BOOTSEL mode, rebooting it if it runs an application,
@@ -287,6 +311,7 @@ fn into_bootsel(board: Board, attached: usize) -> Result<Board> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
     use select::Location;
 
     fn board(serial: Option<&str>, bus: &str, ports: &[u8]) -> Candidate {
@@ -352,6 +377,125 @@ mod tests {
             };
             assert_eq!(select(&boards, &target.selector()), Ok(index), "{flags}");
         }
+    }
+
+    /// An ELF file on disk for the length of a test.
+    struct ElfOnDisk(PathBuf);
+
+    impl ElfOnDisk {
+        fn holding(name: &str, bytes: &[u8]) -> Self {
+            let path = std::env::temp_dir().join(format!("drool-{}-{name}.elf", std::process::id()));
+            std::fs::write(&path, bytes).expect("the temporary ELF is written");
+            ElfOnDisk(path)
+        }
+    }
+
+    impl Drop for ElfOnDisk {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    /// Runs `run_elf` on `elf` with stand-ins for the board, and returns its
+    /// outcome with the steps that reached the board, in order.
+    fn steps_of_running(
+        elf: &Path,
+        any_chip: bool,
+        into_bootsel: Result<()>,
+    ) -> (Result<()>, Vec<&'static str>) {
+        let steps = RefCell::new(Vec::new());
+        let outcome = run_elf(
+            elf,
+            any_chip,
+            || {
+                steps.borrow_mut().push("into bootsel");
+                into_bootsel
+            },
+            |_plan, ()| {
+                steps.borrow_mut().push("write");
+                Ok(())
+            },
+        );
+        (outcome, steps.into_inner())
+    }
+
+    const NO_STEPS: [&str; 0] = [];
+
+    #[test]
+    fn given_a_path_with_no_file_when_run_then_no_board_is_reached() {
+        let missing = std::env::temp_dir().join("drool-no-such-file.elf");
+
+        let (outcome, steps) = steps_of_running(&missing, false, Ok(()));
+
+        let error = outcome.expect_err("there is no file to read");
+        assert!(error.to_string().contains("drool-no-such-file.elf"), "{error}");
+        assert_eq!(steps, NO_STEPS);
+    }
+
+    #[test]
+    fn given_a_file_that_is_not_an_elf_when_run_then_no_board_is_reached() {
+        let elf = ElfOnDisk::holding("not-an-elf", b"not an ELF");
+
+        let (outcome, steps) = steps_of_running(&elf.0, false, Ok(()));
+
+        outcome.expect_err("the file cannot be planned");
+        assert_eq!(steps, NO_STEPS);
+    }
+
+    fn riscv_elf_no_chip_would_start() -> Vec<u8> {
+        plan::tests::for_machine(
+            plan::tests::elf_with_segments(&[(plan::FLASH_START, &[0x13; 64])]),
+            plan::tests::EM_RISCV,
+        )
+    }
+
+    #[test]
+    fn given_an_elf_neither_chip_would_start_when_run_then_no_board_is_reached() {
+        let elf = ElfOnDisk::holding("riscv-refused", &riscv_elf_no_chip_would_start());
+
+        let (outcome, steps) = steps_of_running(&elf.0, false, Ok(()));
+
+        let error = outcome.expect_err("neither chip would start the image");
+        assert!(error.to_string().contains(plan::ANY_CHIP_FLAG), "{error}");
+        assert_eq!(steps, NO_STEPS);
+    }
+
+    #[test]
+    fn given_an_elf_neither_chip_would_start_and_any_chip_when_run_then_it_is_written() {
+        let elf = ElfOnDisk::holding("riscv-any-chip", &riscv_elf_no_chip_would_start());
+
+        let (outcome, steps) = steps_of_running(&elf.0, true, Ok(()));
+
+        outcome.expect("the flag lifts the refusal");
+        assert_eq!(steps, ["into bootsel", "write"]);
+    }
+
+    #[test]
+    fn given_an_elf_that_can_be_flashed_when_run_then_the_board_is_rebooted_and_then_written() {
+        let elf = ElfOnDisk::holding(
+            "flashable",
+            &plan::tests::elf_with_segments(&[(plan::FLASH_START, &[0xa5; 64])]),
+        );
+
+        let (outcome, steps) = steps_of_running(&elf.0, false, Ok(()));
+
+        outcome.expect("every step succeeds");
+        assert_eq!(steps, ["into bootsel", "write"]);
+    }
+
+    #[test]
+    fn given_a_board_that_cannot_be_brought_into_bootsel_when_run_then_nothing_is_written() {
+        let elf = ElfOnDisk::holding(
+            "no-bootsel",
+            &plan::tests::elf_with_segments(&[(plan::FLASH_START, &[0xa5; 64])]),
+        );
+
+        let (outcome, steps) =
+            steps_of_running(&elf.0, false, Err(anyhow::anyhow!("no BOOTSEL device appeared")));
+
+        let error = outcome.expect_err("the reboot failed");
+        assert!(error.to_string().contains("no BOOTSEL device appeared"), "{error}");
+        assert_eq!(steps, ["into bootsel"]);
     }
 
     fn any_chip_of(args: &[&str]) -> bool {

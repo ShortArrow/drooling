@@ -111,14 +111,23 @@ pub fn refuse_another_chip(image: BuiltFor, board: Chip, any_chip: bool) -> Resu
              nothing was erased or written. If the image is right for this \
              board, pass {ANY_CHIP_FLAG} to write it anyway"
         ),
-        BuiltFor::NeitherChip => bail!(
+        _ => refuse_unstartable(image, any_chip),
+    }
+}
+
+/// Refuses an image that neither chip would start, whatever the board; with
+/// `any_chip` no image is refused. This needs no board, so it can be asked
+/// before one is rebooted.
+pub fn refuse_unstartable(image: BuiltFor, any_chip: bool) -> Result<()> {
+    if image == BuiltFor::NeitherChip && !any_chip {
+        bail!(
             "this RISC-V ELF has no image definition block in its first \
              {DEFINITION_WINDOW} bytes, so neither RP2040 nor RP2350 would \
              start it; nothing was erased or written. If the image is right \
              for this board, pass {ANY_CHIP_FLAG} to write it anyway"
-        ),
-        _ => Ok(()),
+        );
     }
+    Ok(())
 }
 
 /// The option that turns [`refuse_another_chip`] off, as typed.
@@ -307,7 +316,7 @@ fn erase_ranges(write: &[(u32, Vec<u8>)]) -> Result<Vec<(u32, u32)>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Builds a minimal 32-bit little-endian ELF carrying `segments` as
@@ -316,7 +325,7 @@ mod tests {
     ///
     /// Each segment is given as `(paddr, data)`. Segment data is laid out back
     /// to back after the program header table.
-    fn elf_with_segments(segments: &[(u32, &[u8])]) -> Vec<u8> {
+    pub(crate) fn elf_with_segments(segments: &[(u32, &[u8])]) -> Vec<u8> {
         const EHDR_SIZE: usize = 52;
         const PHDR_SIZE: usize = 32;
 
@@ -371,9 +380,9 @@ mod tests {
     /// Offset of `e_machine` in the ELF header.
     const E_MACHINE: usize = 18;
     const EM_386: u16 = 3;
-    const EM_RISCV: u16 = 243;
+    pub(crate) const EM_RISCV: u16 = 243;
 
-    fn for_machine(mut elf: Vec<u8>, machine: u16) -> Vec<u8> {
+    pub(crate) fn for_machine(mut elf: Vec<u8>, machine: u16) -> Vec<u8> {
         elf[E_MACHINE..E_MACHINE + 2].copy_from_slice(&machine.to_le_bytes());
         elf
     }
